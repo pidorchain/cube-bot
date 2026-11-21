@@ -111,7 +111,7 @@ TXT = {
                     "<b>Пример:</b> <i>игрок сделал 100$ оборота, комиссия за выигрыш 5%, "
                     "казино заработало 5$. От этой прибыли бонусами вернётся 2$ (40%)</i>",
         "k_rakeback": "Рейкбек", "k_refbonus": "Реф. доход",
-        "k_check_out": "Создан чек", "k_check_in": "Чек", "k_check_back": "Возврат чека",
+        "k_take": "Списание", "k_check_out": "Создан чек", "k_check_in": "Чек", "k_check_back": "Возврат чека",
         "checks_text": "🧾 Создайте чек или мульти-чек для мгновенной отправки средств "
                        "любому игроку или группе пользователей.\n\n"
                        "🔗 В каждый чек прошита реф. ссылка, при активации новым игроком "
@@ -231,7 +231,7 @@ TXT = {
                     "<b>Example:</b> <i>a player made $100 turnover, win commission 5%, "
                     "the casino earned $5. From that profit $2 (40%) returns as bonuses</i>",
         "k_rakeback": "Rakeback", "k_refbonus": "Referral income",
-        "k_check_out": "Check created", "k_check_in": "Check", "k_check_back": "Check refund",
+        "k_take": "Debit", "k_check_out": "Check created", "k_check_in": "Check", "k_check_back": "Check refund",
         "checks_text": "🧾 Create a check or multi-check to instantly send funds to any "
                        "player or a group of users.\n\n"
                        "🔗 Every check carries your referral link: a new player who activates "
@@ -1098,6 +1098,7 @@ async def reply_buttons(m: Message):
     uid = m.from_user.id
     AWAIT_NICK.discard(uid)
     CHECK_STATE.pop(uid, None)
+    ADMIN_STATE.pop(uid, None)
     if action == "r_bal":
         await screen_wallet(m, uid)
     elif action == "r_play":
@@ -1112,6 +1113,7 @@ async def nav(c: CallbackQuery):
     where = c.data[2:]
     AWAIT_NICK.discard(uid)
     CHECK_STATE.pop(uid, None)
+    ADMIN_STATE.pop(uid, None)
     screens = {"main": screen_main, "play": screen_games, "wallet": screen_wallet,
                "settings": screen_settings, "tx": screen_tx,
                "deposit": screen_deposit, "profile": screen_profile, "vip": screen_vip, "ref": screen_ref, "top": screen_top, "checks": screen_checks,
@@ -1318,6 +1320,123 @@ async def inline_checks(q: InlineQuery):
                 [InlineKeyboardButton(text=T(lang, "ck_get", a=fmt(r["amount"])), url=link)]])))
     button = InlineQueryResultsButton(text=T(lang, "ck_create"), start_parameter="checks")
     await q.answer(results, cache_time=0, is_personal=True, button=button)
+
+
+# ---------- админка (только ADMIN_ID) ----------
+ADMIN_STATE = {}                 # uid -> "give" | "take" | "info"
+ADMIN_ID_RE = re.compile(r"^\s*(\d{1,15})\s*$")
+ADMIN_ID_AMOUNT_RE = re.compile(r"^\s*(\d{1,15})\s+(\d+(?:[.,]\d{1,2})?)\s*\$?\s*$")
+
+
+def is_admin(uid) -> bool:
+    return bool(ADMIN_ID) and uid == ADMIN_ID
+
+
+def admin_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [ib("➕ Выдать валюту", "adm:give"), ib("➖ Списать валюту", "adm:take")],
+        [ib("🔎 Игрок по ID", "adm:info")],
+    ])
+
+
+ADMIN_HINT = {
+    "give": "➕ Выдача валюты\n\nОтправьте: ID сумма\nНапример: 8481502306 5.5",
+    "take": "➖ Списание валюты\n\nОтправьте: ID сумма\nНапример: 8481502306 5.5",
+    "info": "🔎 Отправьте ID игрока",
+}
+
+
+async def admin_adjust(target, cents, kind):
+    """Выдача/списание по ID. Возвращает (ok, баланс_после | текущий_баланс | None)."""
+    async with pool.acquire() as conn, conn.transaction():
+        bal = await conn.fetchval("SELECT balance FROM users WHERE id=$1 FOR UPDATE", target)
+        if bal is None:
+            return False, None                       # игрок не найден
+        delta = cents if kind == "give" else -cents
+        if bal + delta < 0:
+            return False, bal                        # нельзя уйти в минус
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", delta, target)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,$2,$3)",
+                           target, kind, delta)
+        return True, bal + delta
+
+
+async def admin_player_card(target):
+    r = await pool.fetchrow(
+        "SELECT id, balance, turnover, bonus_total, created, full_name, nick, referrer, "
+        "(SELECT count(*) FROM users WHERE referrer=$1) AS refs, "
+        "COALESCE((SELECT SUM(amount) FROM tx WHERE user_id=$1 AND kind='deposit'), 0) AS dep "
+        "FROM users WHERE id=$1", target)
+    if not r:
+        return None
+    return (f"👤 {html.escape(r['full_name'] or '—')}"
+            + (f" ({html.escape(r['nick'])})" if r["nick"] else "") + "\n"
+            f"🆔 <code>{r['id']}</code>\n🕒 Регистрация: {r['created']:%d.%m.%Y}\n\n"
+            f"💰 Баланс: {fmt(r['balance'])} $\n📊 Оборот: {fmt(r['turnover'])} $\n"
+            f"📥 Пополнений: {fmt(r['dep'])} $\n🎁 Бонусов: {fmt(r['bonus_total'])} $\n"
+            f"👥 Рефералов: {r['refs']}" + (f"\n🔗 Пригласил: {r['referrer']}" if r["referrer"] else ""))
+
+
+async def admin_do(m: Message, kind, target, cents):
+    ok, bal = await admin_adjust(target, cents, kind)
+    if bal is None:
+        return await m.answer("❌ Игрок с таким ID не найден (он должен хотя бы раз запустить бота)")
+    if not ok:
+        return await m.answer(f"❌ Недостаточно средств у игрока (баланс {fmt(bal)} $)")
+    sign = "+" if kind == "give" else "−"
+    await m.answer(f"✅ {target}: {sign}{fmt(cents)} $\n👛 Баланс: {fmt(bal)} $",
+                   reply_markup=admin_kb())
+    if kind == "give":                               # уведомляем игрока
+        try:
+            u = await get_user(target)
+            await bot.send_message(target, T(u["lang"], "wallet_text", bal=fmt(bal)))
+        except Exception:
+            logging.info("admin notify failed for %s", target)
+
+
+@dp.message(Command("admin"))
+async def cmd_admin(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    ADMIN_STATE.pop(m.from_user.id, None)
+    await m.answer("🛠 Админка", reply_markup=admin_kb())
+
+
+@dp.callback_query(F.data.startswith("adm:"))
+async def adm_nav(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer()
+    act = c.data[4:]
+    if act not in ADMIN_HINT:
+        return await c.answer()
+    AWAIT_NICK.discard(c.from_user.id)
+    CHECK_STATE.pop(c.from_user.id, None)
+    ADMIN_STATE[c.from_user.id] = act
+    await c.answer()
+    await c.message.answer(ADMIN_HINT[act], parse_mode=None)
+
+
+def waiting_admin(m: Message) -> bool:
+    t = m.text or ""
+    return (is_admin(m.from_user.id) and m.from_user.id in ADMIN_STATE
+            and not t.startswith("/") and t not in ACTION_BY_TEXT)
+
+
+@dp.message(F.text, waiting_admin)
+async def admin_input(m: Message):
+    uid = m.from_user.id
+    mode = ADMIN_STATE[uid]
+    if mode == "info":
+        mt = ADMIN_ID_RE.match(m.text)
+        if not mt:
+            return await m.answer("Отправьте числовой ID", parse_mode=None)
+        card = await admin_player_card(int(mt.group(1)))
+        return await m.answer(card or "❌ Игрок не найден", reply_markup=admin_kb())
+    mt = ADMIN_ID_AMOUNT_RE.match(m.text)
+    cents = round(float(mt.group(2).replace(",", ".")) * 100) if mt else 0
+    if not mt or cents <= 0:
+        return await m.answer("Формат: ID сумма, например 8481502306 5.5", parse_mode=None)
+    await admin_do(m, mode, int(mt.group(1)), cents)
 
 
 @dp.callback_query(F.data == "noop")
@@ -1691,12 +1810,24 @@ async def test(m: Message, command: CommandObject):
 
 @dp.message(Command("give"))
 async def give(m: Message, command: CommandObject):
-    """/give 10 — тестовое пополнение, только для ADMIN_ID."""
-    if m.from_user.id != ADMIN_ID:
+    """/give 10 — себе; /give <id> <сумма> — игроку по ID (отрицательная сумма — списать)."""
+    if not is_admin(m.from_user.id):
         return
+    parts = (command.args or "").replace(",", ".").split()
+    try:
+        if len(parts) == 1:
+            target, amount = m.from_user.id, float(parts[0])
+        elif len(parts) == 2:
+            target, amount = int(parts[0]), float(parts[1])
+        else:
+            raise ValueError
+    except ValueError:
+        return await m.answer("Формат: /give 10 или /give ID 10 (минус — списать)")
+    cents = round(abs(amount) * 100)
+    if cents == 0:
+        return await m.answer("Сумма должна быть больше нуля")
     await get_user(m.from_user.id)
-    await add_balance(m.from_user.id, round(float(command.args or 0) * 100), "give")
-    await m.answer("ok")
+    await admin_do(m, "give" if amount > 0 else "take", target, cents)
 
 
 # ---------- бэкапы ----------
