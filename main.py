@@ -1,13 +1,18 @@
 import asyncio
 import csv
+import html
 import hashlib
 import io
 import logging
 import os
 import re
+import secrets
 from collections import defaultdict
-from datetime import datetime, timezone
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from functools import lru_cache
+from itertools import product
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode, quote
 
 import aiohttp
 import asyncpg
@@ -17,9 +22,15 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandObject
 from aiogram.types import (Message, CallbackQuery, BufferedInputFile, BotCommand,
+                           InlineQuery, InlineQueryResultArticle, InputTextMessageContent,
+                           InlineQueryResultsButton,
                            InlineKeyboardMarkup, InlineKeyboardButton,
                            ReplyKeyboardMarkup, KeyboardButton)
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
+try:
+    from aiogram.types import CopyTextButton
+except ImportError:                       # старый aiogram: кнопка пришлёт ссылку сообщением
+    CopyTextButton = None
 
 logging.basicConfig(level=logging.INFO)
 
@@ -43,11 +54,23 @@ CP_TOKEN = os.environ.get("CRYPTO_PAY_TOKEN")
 CP_HOST = os.environ.get("CRYPTO_PAY_HOST", "https://pay.crypt.bot").rstrip("/")
 CP_SECRET = (os.environ.get("CRYPTO_WEBHOOK_SECRET")
              or hashlib.sha256((TOKEN + ":cryptopay").encode()).hexdigest()[:32])
+# Ссылка на канал для главного меню (необязательно)
+ALERTS_URL = os.environ.get("ALERTS_URL", "")
 MIN_DEP, MAX_DEP = 1, 1000          # пополнение в долларах
 DEP_AMOUNTS = (1, 5, 10, 25, 50)
 
+# Рейкбек: оценочная прибыль казино = 5% оборота, игроку возвращается 15% от неё
+# (как в видео: оборот 11.59 $ -> доступно 0.09 $). Копится в 1/10000 цента.
+EDGE_EST, RB_PCT = 0.05, 0.15
+RB_UNITS_PER_CENT = round(EDGE_EST * RB_PCT * 10000)      # 75 на каждый цент ставки
+RB_UNIT = 10000
+CHECK_MIN_C, CHECK_MAX_C, CHECK_MAX_N = 10, 100_000, 1000   # центы за активацию, макс. активаций
+REF_PCT = 0.50                    # доля реферера от оценочной прибыли казино
+REF_UNITS_PER_CENT = round(EDGE_EST * REF_PCT * 10000)    # 250 на каждый цент ставки
+
 RTP = 0.96          # возврат игрокам; 1 - RTP = преимущество заведения
 MAX_MULT = 1000
+COMMISSION = 0.15   # комиссия с каждого выигрыша (от суммы выплаты)
 MIN_BET_C, MAX_BET_C = 10, 10_000   # в центах: 0.10 $ .. 100 $
 
 bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
@@ -59,9 +82,90 @@ pool: asyncpg.Pool = None
 TXT = {
     "ru": {
         "welcome": "👋 Добро пожаловать! Кнопки управления внизу.",
-        "main": "🏠 Главное меню",
-        "play": "🎮 Играть", "wallet": "💰 Кошелёк", "bonus": "🎁 Бонус спин",
-        "ref": "👥 Реф. программа", "checks": "🧾 Чеки", "top": "🏆 Топ",
+        "main": "🎰 Канал, где публикуются крупные ставки, депозиты и выводы{alerts}\n\n"
+                "🧑‍💼 Появилась возможность добавлять дилеров в чат для комфортной игры!",
+        "play": "🎮 Играть", "wallet": "💰 Кошелёк", "bonus": "Бонус спин",
+        "ref": "Реф. программа", "checks": "Чеки", "top": "Топ",
+        "earn": "Заработать на чате", "vip": "VIP клуб",
+        "profile": "Профиль",
+        "profile_text": "👤 Имя: {name}\n🆔 Ваш ID: <code>{id}</code>\n🕒 Регистрация: {reg}\n\n"
+                        "💰 Баланс: {bal} $\n📊 Оборот: {turn} $\n🎁 Бонусов выдано: {bonus} $\n\n"
+                        "📥 Пополнений: {dep} $\n📤 Выводов: {wd} $",
+        "vip_home": "Ранг - {icon} {name}\n\nВаш VIP прогресс - {pct}%\n{bar}\n\n"
+                    "{icon} {name} → {nicon} {nname}\n\n"
+                    "📊 Оборот: {turn} $\n🔼 До след. ранга: {left} $",
+        "vip_max": "Ранг - {icon} {name}\n\nВы достигли максимального ранга!\n\n📊 Оборот: {turn} $",
+        "vip_card": "Ранг - {icon} {name}\n\n📊 Необходимый оборот: {need} $\n\n"
+                    "✅ Рейкбек\n✅ Награда до {reward}$\n✅ Релоад на {reload} дн.\n"
+                    "✅ Еженедельный бонус\n{monthly} Ежемесячный бонус",
+        "rb_btn": "Рейкбек", "reload_btn": "Релоад", "weekly_btn": "Еженедельный",
+        "monthly_btn": "Ежемесячный", "more_btn": "Подробнее",
+        "locked": "Этот бонус открывается на ранге — {rank}",
+        "rb_text": "💸 Рейкбек — бонус, который моментально возвращает часть ставки игроку.\n\n"
+                   "💵 Доступно: {a} $",
+        "rb_claim": "Забрать {a}$", "rb_none": "Пока нечего забирать",
+        "rb_got": "✅ Получено {a} $",
+        "vip_more": "💰 Возвращай 40% с каждой ставки от оборота в виде бонусов!\n\n"
+                    "Рейкбек - 15%\nРелоад за ранг - 10%\nНаграда за ранг - 5%\n"
+                    "Еженедельный бонус - 7%\nЕжемесячный бонус - 3%\n\n"
+                    "<b>Пример:</b> <i>игрок сделал 100$ оборота, комиссия за выигрыш 5%, "
+                    "казино заработало 5$. От этой прибыли бонусами вернётся 2$ (40%)</i>",
+        "k_rakeback": "Рейкбек", "k_refbonus": "Реф. доход",
+        "k_check_out": "Создан чек", "k_check_in": "Чек", "k_check_back": "Возврат чека",
+        "checks_text": "🧾 Создайте чек или мульти-чек для мгновенной отправки средств "
+                       "любому игроку или группе пользователей.\n\n"
+                       "🔗 В каждый чек прошита реф. ссылка, при активации новым игроком "
+                       "он станет вашим рефералом.",
+        "ck_create": "Создать чек", "ck_chat": "Создать из чата", "ck_mine": "Мои чеки",
+        "ck_ask_amount": "🧾 Отправьте сумму одной активации (от {lo} до {hi} $), например: 5",
+        "ck_ask_count": "💵 {a} $ за активацию.\n\nСколько активаций? Выберите или отправьте "
+                        "число (1–{mx}). 1 — обычный чек, больше — мульти-чек.",
+        "ck_bad": "Некорректное значение, попробуйте ещё раз",
+        "ck_cancel": "Отмена",
+        "ck_done": "✅ Чек создан!\n\n💵 {a} $ × {n} = {tot} $\n\n🔗 Ссылка:\n<code>{link}</code>",
+        "ck_view": "🧾 Чек\n\n💵 {a} $ × {n} = {tot} $\n✅ Активировано: {u}/{n}\n"
+                   "📌 Статус: {st}\n\n🔗 Ссылка:\n<code>{link}</code>",
+        "ck_st_active": "активен", "ck_st_done": "использован", "ck_st_revoked": "отозван",
+        "ck_share": "Поделиться", "ck_revoke": "Отозвать чек",
+        "ck_revoked": "✅ Чек отозван, возвращено {a} $",
+        "ck_list_empty": "У вас пока нет чеков", "ck_list_title": "🧾 Ваши чеки",
+        "ck_ok": "✅ Чек активирован! +{a} $\n👛 Баланс: {bal} $",
+        "ck_used": "Вы уже активировали этот чек", "ck_gone": "Чек недействителен или закончился",
+        "ck_own": "Нельзя активировать свой чек",
+        "ck_creator_note": "🧾 Ваш чек активирован ({u}/{n}).",
+        "ck_msg": "🧾 Чек на {a} $. Нажмите кнопку, чтобы получить.",
+        "ck_get": "Получить {a} $", "ck_inline_none": "Нет активных чеков — создайте в боте",
+        "top_choose": "🏆 Выберите категорию топа",
+        "top_players": "Топ игроков", "top_chats": "Топ чатов",
+        "p_all": "За всё время", "p_today": "За сегодня", "p_yday": "Вчера",
+        "p_week": "Неделя", "p_month": "Месяц",
+        "pt_all": "всё время", "pt_today": "сегодня", "pt_yday": "вчера",
+        "pt_week": "неделю", "pt_month": "месяц",
+        "top_title": "⭐ Топ игроков по обороту за «{p}»",
+        "top_upd": "Обновление каждые 5 мин. UTC+0",
+        "top_you": "👤 Ваш оборот: {t} $, место в топе: {n}",
+        "top_empty": "Пока никого нет", "top_anon": "Аноним",
+        "ref_text": "🤝 Зарабатывайте 50% с каждой ставки от прибыли казино!\n\n"
+                    "🔗 Ваша реф. ссылка:\n<code>{link}</code>\n\n"
+                    "👥 Приглашено: {n}\n💰 Общий доход: {total} $\n💵 Доступно: {avail} $",
+        "ref_invite": "Отправить приглашение", "ref_copy": "Копировать реф. ссылку",
+        "ref_list": "Список игроков", "ref_claim": "Забрать {a}$",
+        "ref_invite_text": "Играй в кубики со мной!",
+        "ref_list_title": "👥 Ваши рефералы (по обороту, до 20)",
+        "ref_list_empty": "Пока никого нет", "ref_anon": "Аноним",
+        "ref_more": "🤝 Реф. программа\n\nПриглашайте друзей по своей ссылке и получайте 50% от "
+                    "прибыли казино с каждой их ставки.\n\n"
+                    "<b>Пример:</b> <i>друг сделал 100$ оборота, казино заработало 5$ — "
+                    "вам начислится 2.5$ (50%)</i>",
+        "back2": "<< Назад",
+        "name_text": "🕵️ Выберите имя, которое будет отображаться в топе. Крупные ставки "
+                     "публикуются в отдельном канале и видны всем!",
+        "anon": "Анонимность", "tgname": "Имя TG", "nick": "Никнейм",
+        "add_nick": "Добавить никнейм", "nick_first": "Сначала добавьте никнейм!",
+        "nick_prompt": "Отправьте никнейм (3–20 символов: буквы, цифры, _ - .)",
+        "nick_bad": "Некорректный никнейм. 3–20 символов: буквы, цифры, _ - .",
+        "games_header": "🎮 Выберите игру, на которую хотите сделать ставку!\n\n"
+                        "➕ Ставка: {bet} $\n👛 Баланс: {bal} $",
         "settings": "⚙️ Настройки", "deposit": "📥 Пополнить", "withdraw": "📤 Вывести",
         "tx": "💼 Транзакции", "back": "< Назад",
         "r_bal": "💰 Баланс", "r_play": "🎮 Играть", "r_menu": "☰ Меню",
@@ -74,7 +178,7 @@ TXT = {
         "soon": "Скоро будет доступно",
         "no_funds": "Недостаточно средств",
         "wait": "Дождитесь окончания броска",
-        "win": "🎉 «{o}» — победа! +{p} $",
+        "win": "🎉 «{o}» — победа! +{p} $\n💸 Комиссия {pc}%: −{f} $",
         "lose": "😔 «{o}» не сыграло. −{b} $",
         "err": "Ошибка, ставка возвращена",
         "bet_ok": "✅ Ставка: {b} $",
@@ -83,7 +187,7 @@ TXT = {
         "tx_title": "💼 Последние транзакции (UTC)",
         "tx_empty": "Транзакций пока нет",
         "k_bet": "Ставка", "k_win": "Выигрыш", "k_give": "Пополнение", "k_refund": "Возврат",
-        "one": "1 Бросок", "two": "2 Броска",
+        "one": "1 Бросок", "two": "2 Броска", "three": "3 Броска",
         "k_deposit": "Пополнение",
         "dep_title": "📥 Пополнение\n\nВыберите сумму или напишите: пополнить 15\n"
                      "От {lo} до {hi} $. Оплата криптовалютой через @CryptoBot, "
@@ -98,9 +202,90 @@ TXT = {
     },
     "en": {
         "welcome": "👋 Welcome! Controls are at the bottom.",
-        "main": "🏠 Main menu",
-        "play": "🎮 Play", "wallet": "💰 Wallet", "bonus": "🎁 Bonus spin",
-        "ref": "👥 Referrals", "checks": "🧾 Checks", "top": "🏆 Top",
+        "main": "🎰 Channel with big bets, deposits and withdrawals{alerts}\n\n"
+                "🧑‍💼 You can now add dealers to a chat for comfortable play!",
+        "play": "🎮 Play", "wallet": "💰 Wallet", "bonus": "Bonus spin",
+        "ref": "Referrals", "checks": "Checks", "top": "Top",
+        "earn": "Earn in chat", "vip": "VIP club",
+        "profile": "Profile",
+        "profile_text": "👤 Name: {name}\n🆔 Your ID: <code>{id}</code>\n🕒 Registered: {reg}\n\n"
+                        "💰 Balance: {bal} $\n📊 Turnover: {turn} $\n🎁 Bonuses given: {bonus} $\n\n"
+                        "📥 Deposits: {dep} $\n📤 Withdrawals: {wd} $",
+        "vip_home": "Rank - {icon} {name}\n\nYour VIP progress - {pct}%\n{bar}\n\n"
+                    "{icon} {name} → {nicon} {nname}\n\n"
+                    "📊 Turnover: {turn} $\n🔼 To next rank: {left} $",
+        "vip_max": "Rank - {icon} {name}\n\nYou have reached the top rank!\n\n📊 Turnover: {turn} $",
+        "vip_card": "Rank - {icon} {name}\n\n📊 Required turnover: {need} $\n\n"
+                    "✅ Rakeback\n✅ Reward up to {reward}$\n✅ Reload for {reload} days\n"
+                    "✅ Weekly bonus\n{monthly} Monthly bonus",
+        "rb_btn": "Rakeback", "reload_btn": "Reload", "weekly_btn": "Weekly",
+        "monthly_btn": "Monthly", "more_btn": "Details",
+        "locked": "This bonus unlocks at rank — {rank}",
+        "rb_text": "💸 Rakeback — a bonus that instantly returns part of your stake.\n\n"
+                   "💵 Available: {a} $",
+        "rb_claim": "Claim {a}$", "rb_none": "Nothing to claim yet",
+        "rb_got": "✅ Received {a} $",
+        "vip_more": "💰 Get 40% back from every bet's turnover as bonuses!\n\n"
+                    "Rakeback - 15%\nReload per rank - 10%\nRank reward - 5%\n"
+                    "Weekly bonus - 7%\nMonthly bonus - 3%\n\n"
+                    "<b>Example:</b> <i>a player made $100 turnover, win commission 5%, "
+                    "the casino earned $5. From that profit $2 (40%) returns as bonuses</i>",
+        "k_rakeback": "Rakeback", "k_refbonus": "Referral income",
+        "k_check_out": "Check created", "k_check_in": "Check", "k_check_back": "Check refund",
+        "checks_text": "🧾 Create a check or multi-check to instantly send funds to any "
+                       "player or a group of users.\n\n"
+                       "🔗 Every check carries your referral link: a new player who activates "
+                       "it becomes your referral.",
+        "ck_create": "Create check", "ck_chat": "Create from chat", "ck_mine": "My checks",
+        "ck_ask_amount": "🧾 Send the amount of one activation ({lo} to {hi} $), e.g.: 5",
+        "ck_ask_count": "💵 {a} $ per activation.\n\nHow many activations? Choose or send a "
+                        "number (1–{mx}). 1 is a regular check, more is a multi-check.",
+        "ck_bad": "Invalid value, try again",
+        "ck_cancel": "Cancel",
+        "ck_done": "✅ Check created!\n\n💵 {a} $ × {n} = {tot} $\n\n🔗 Link:\n<code>{link}</code>",
+        "ck_view": "🧾 Check\n\n💵 {a} $ × {n} = {tot} $\n✅ Activated: {u}/{n}\n"
+                   "📌 Status: {st}\n\n🔗 Link:\n<code>{link}</code>",
+        "ck_st_active": "active", "ck_st_done": "used up", "ck_st_revoked": "revoked",
+        "ck_share": "Share", "ck_revoke": "Revoke check",
+        "ck_revoked": "✅ Check revoked, refunded {a} $",
+        "ck_list_empty": "You have no checks yet", "ck_list_title": "🧾 Your checks",
+        "ck_ok": "✅ Check activated! +{a} $\n👛 Balance: {bal} $",
+        "ck_used": "You have already activated this check", "ck_gone": "Check is invalid or used up",
+        "ck_own": "You can't activate your own check",
+        "ck_creator_note": "🧾 Your check was activated ({u}/{n}).",
+        "ck_msg": "🧾 Check for {a} $. Press the button to receive.",
+        "ck_get": "Get {a} $", "ck_inline_none": "No active checks — create one in the bot",
+        "top_choose": "🏆 Choose a top category",
+        "top_players": "Top players", "top_chats": "Top chats",
+        "p_all": "All time", "p_today": "Today", "p_yday": "Yesterday",
+        "p_week": "Week", "p_month": "Month",
+        "pt_all": "all time", "pt_today": "today", "pt_yday": "yesterday",
+        "pt_week": "the week", "pt_month": "the month",
+        "top_title": "⭐ Top players by turnover for «{p}»",
+        "top_upd": "Updated every 5 min. UTC+0",
+        "top_you": "👤 Your turnover: {t} $, place in top: {n}",
+        "top_empty": "Nobody yet", "top_anon": "Anonymous",
+        "ref_text": "🤝 Earn 50% of the casino's profit from every bet!\n\n"
+                    "🔗 Your referral link:\n<code>{link}</code>\n\n"
+                    "👥 Invited: {n}\n💰 Total income: {total} $\n💵 Available: {avail} $",
+        "ref_invite": "Send invitation", "ref_copy": "Copy referral link",
+        "ref_list": "Players list", "ref_claim": "Claim {a}$",
+        "ref_invite_text": "Play dice with me!",
+        "ref_list_title": "👥 Your referrals (by turnover, up to 20)",
+        "ref_list_empty": "Nobody yet", "ref_anon": "Anonymous",
+        "ref_more": "🤝 Referral program\n\nInvite friends with your link and get 50% of the "
+                    "casino's profit from each of their bets.\n\n"
+                    "<b>Example:</b> <i>a friend made $100 turnover, the casino earned $5 — "
+                    "you get $2.5 (50%)</i>",
+        "back2": "<< Back",
+        "name_text": "🕵️ Choose the name shown in the top. Big bets are published "
+                     "in a separate channel and visible to everyone!",
+        "anon": "Anonymity", "tgname": "TG name", "nick": "Nickname",
+        "add_nick": "Add nickname", "nick_first": "Add a nickname first!",
+        "nick_prompt": "Send a nickname (3–20 chars: letters, digits, _ - .)",
+        "nick_bad": "Invalid nickname. 3–20 chars: letters, digits, _ - .",
+        "games_header": "🎮 Choose a game to bet on!\n\n"
+                        "➕ Stake: {bet} $\n👛 Balance: {bal} $",
         "settings": "⚙️ Settings", "deposit": "📥 Deposit", "withdraw": "📤 Withdraw",
         "tx": "💼 Transactions", "back": "< Back",
         "r_bal": "💰 Balance", "r_play": "🎮 Play", "r_menu": "☰ Menu",
@@ -113,7 +298,7 @@ TXT = {
         "soon": "Coming soon",
         "no_funds": "Insufficient funds",
         "wait": "Wait for the throw to finish",
-        "win": "🎉 «{o}» — you win! +{p} $",
+        "win": "🎉 «{o}» — you win! +{p} $\n💸 Fee {pc}%: −{f} $",
         "lose": "😔 «{o}» did not hit. −{b} $",
         "err": "Error, stake refunded",
         "bet_ok": "✅ Stake: {b} $",
@@ -122,7 +307,7 @@ TXT = {
         "tx_title": "💼 Recent transactions (UTC)",
         "tx_empty": "No transactions yet",
         "k_bet": "Bet", "k_win": "Win", "k_give": "Deposit", "k_refund": "Refund",
-        "one": "1 Throw", "two": "2 Throws",
+        "one": "1 Throw", "two": "2 Throws", "three": "3 Throws",
         "k_deposit": "Deposit",
         "dep_title": "📥 Deposit\n\nChoose an amount or write: deposit 15\n"
                      "From {lo} to {hi} $. Pay with crypto via @CryptoBot, "
@@ -155,54 +340,120 @@ def slot_syms(v):             # 1..64 -> три барабана, каждый 0
     return (n % 4, n // 4 % 4, n // 16)
 
 
-# name: (значения dice.value, множитель) — множители как в оригинале (скриншоты)
+# Исход = (название, предикат от списка выпавших значений).
+# Множитель считается по точной вероятности перебором всех комбинаций
+# и обрезается до сотых (как в оригинале: 1/0.36 -> x2.77).
+def S(name, values):
+    """Выигрывает, если ВСЕ броски попали в набор values."""
+    vs = set(values)
+    return (name, lambda v: all(x in vs for x in v))
+
+
+def P(name, fn):
+    return (name, fn)
+
+
+DICE_NUMS = [[S(str(i), {i}) for i in (1, 2, 3)], [S(str(i), {i}) for i in (4, 5, 6)]]
+EVEN, ODD, LOW, HIGH = {2, 4, 6}, {1, 3, 5}, {1, 2, 3}, {4, 5, 6}
+SOCCER_GOAL, SOCCER_MISS = {3, 4, 5}, {1, 2}
+BASKET_GOAL, BASKET_MISS = {4, 5}, {1, 2, 3}
+SLOT_COMBO = {1, 22, 43, 64}
+SLOT_UNIQUE = {v for v in range(1, 65) if len(set(slot_syms(v))) == 3}
+
+
+def goal_miss(goal, miss):
+    """Строки «Любой дубль / Гол-Промах / Промах-Гол / 1 Гол и 1 Промах» для 2 бросков."""
+    return [
+        [P("Любой дубль", lambda v: v[0] == v[1])],
+        [P("Гол-Промах", lambda v: v[0] in goal and v[1] in miss),
+         P("Промах-Гол", lambda v: v[0] in miss and v[1] in goal)],
+        [P("1 Гол и 1 Промах",
+           lambda v: (v[0] in goal) != (v[1] in goal))],
+    ]
+
+
 _RAW = {
-    "dice": {"emoji": "🎲", "size": 6, "outcomes": {
-        "Чётное": ({2, 4, 6}, 2), "Нечётное": ({1, 3, 5}, 2),
-        "Больше (4-6)": ({4, 5, 6}, 2), "Меньше (1-3)": ({1, 2, 3}, 2),
-        "Число 6": ({6}, 6), "Число 1": ({1}, 6),
+    "dice": {"emoji": "🎲", "size": 6, "layouts": {
+        1: [[S("Чёт", EVEN), S("Нечёт", ODD)],
+            [S("Меньше", LOW), S("Больше", HIGH)]] + DICE_NUMS,
+        2: [[S("Оба чётных", EVEN), S("Оба нечёт", ODD)],
+            [S("Оба меньше", LOW), S("Оба больше", HIGH)],
+            [P("Куб 1 > 2", lambda v: v[0] > v[1]), P("Куб 1 < 2", lambda v: v[0] < v[1])]]
+           + DICE_NUMS
+           + [[P("Любой дубль", lambda v: v[0] == v[1]),
+               P("Произвед > 18", lambda v: v[0] * v[1] > 18)]],
+        3: [[S("Три чётных", EVEN), S("Три нечёт", ODD)],
+            [S("Три меньше", LOW), S("Три больше", HIGH)],
+            [P("Убывание", lambda v: v[0] > v[1] > v[2]),
+             P("Возрастание", lambda v: v[0] < v[1] < v[2])]]
+           + DICE_NUMS
+           + [[P("Любой трипл", lambda v: v[0] == v[1] == v[2]),
+               P("Стрит", lambda v: max(v) - min(v) == 2 and len(set(v)) == 3)],
+              [P("Произвед > 108", lambda v: v[0] * v[1] * v[2] > 108)]],
     }},
-    "soccer": {"emoji": "⚽", "size": 5, "outcomes": {
-        "Гол в центр": ({3}, 5), "Гол в угол": ({4}, 5),
-        "Гол от штанги": ({5}, 5), "Любой гол": ({3, 4, 5}, 1.66),
-        "Удар об штангу": ({2, 5}, 2.5), "Промах": ({1, 2}, 2.5),
+    "soccer": {"emoji": "⚽", "size": 5, "layouts": {
+        1: [[S("Гол в центр", {3}), S("Гол в угол", {4})],
+            [S("Гол от штанги", {5}), S("Любой гол", SOCCER_GOAL)],
+            [S("Удар об штангу", {2, 5}), S("Промах", SOCCER_MISS)]],
+        2: [[S("Гол в центр", {3}), S("Гол в угол", {4})],
+            [S("Гол от штанги", {5}), S("Любой гол", SOCCER_GOAL)],
+            [S("Удар об штангу", {2, 5}), S("Промах", SOCCER_MISS)]]
+           + goal_miss(SOCCER_GOAL, SOCCER_MISS),
     }},
-    "basket": {"emoji": "🏀", "size": 5, "outcomes": {
-        "Чистый гол": ({4}, 5), "Прокрут": ({3, 5}, 2.5),
-        "Застрял мяч": ({3}, 5), "Любой гол": ({4, 5}, 2.5),
-        "Отскок": ({2}, 5), "Промах": ({1, 2, 3}, 1.66),
+    "basket": {"emoji": "🏀", "size": 5, "layouts": {
+        1: [[S("Чистый гол", {4}), S("Прокрут", {3, 5})],
+            [S("Застрял мяч", {3}), S("Любой гол", BASKET_GOAL)],
+            [S("Отскок", {2}), S("Промах", BASKET_MISS)]],
+        2: [[S("Чистый гол", {4}), S("Прокрут", {3, 5})],
+            [S("Застрял мяч", {3}), S("Любой гол", BASKET_GOAL)],
+            [S("Отскок", {2}), S("Промах", BASKET_MISS)]]
+           + goal_miss(BASKET_GOAL, BASKET_MISS),
     }},
-    "darts": {"emoji": "🎯", "size": 6, "wide": 3, "outcomes": {
-        "Центр": ({6}, 6), "🔴 Сектор": ({2, 4}, 3),
-        "Отскок": ({1}, 6), "⚪ Сектор": ({3, 5}, 3),
-        "Любой сектор": ({2, 3, 4, 5}, 1.5),
-        "🔴 Сектор или Центр": ({2, 4, 6}, 2),
-        "⚪ Сектор или Отскок": ({1, 3, 5}, 2),
-    }},
-    "bowl": {"emoji": "🎳", "size": 6, "outcomes": {
-        "Страйк": ({6}, 6), "Промах": ({1}, 6),
-        "Сбито 1 / 6": ({2}, 6), "Сбито 3 / 6": ({3}, 6),
-        "Сбито 4 / 6": ({4}, 6), "Сбито 5 / 6": ({5}, 6),
-    }},
-    "slots": {"emoji": "🎰", "size": 64, "wide": 2, "outcomes": {
-        "3 Семёрки": ({64}, 64), "3 Лимона": ({43}, 64),
-        "3 Винограда": ({22}, 64), "3 Бара": ({1}, 64),
-        "Любая комбинация": ({1, 22, 43, 64}, 16),
-        "Уникальные символы": ({v for v in range(1, 65)
-                                if len(set(slot_syms(v))) == 3}, 2.66),
+    "darts": {"emoji": "🎯", "size": 6, "layouts": {
+        n: [[S("Центр", {6}), S("🔴 Сектор", {2, 4})],
+            [S("Отскок", {1}), S("⚪ Сектор", {3, 5})],
+            [S("Любой сектор", {2, 3, 4, 5})],
+            [S("🔴 Сектор или Центр", {2, 4, 6})],
+            [S("⚪ Сектор или Отскок", {1, 3, 5})]]
+        for n in (1, 2)}},
+    "bowl": {"emoji": "🎳", "size": 6, "layouts": {
+        n: [[S("Страйк", {6}), S("Промах", {1})],
+            [S("Сбито 1 / 6", {2}), S("Сбито 3 / 6", {3})],
+            [S("Сбито 4 / 6", {4}), S("Сбито 5 / 6", {5})]]
+        for n in (1, 2)}},
+    "slots": {"emoji": "🎰", "size": 64, "layouts": {
+        1: [[S("3 Семёрки", {64}), S("3 Лимона", {43})],
+            [S("3 Винограда", {22}), S("3 Бара", {1})],
+            [S("Любая комбинация", SLOT_COMBO)],
+            [S("Уникальные символы", SLOT_UNIQUE)]],
+        2: [[S("Уникальные символы", SLOT_UNIQUE)],
+            [P("1-2 Любые комбинации", lambda v: any(x in SLOT_COMBO for x in v))],
+            [S("2 Любые комбинации", SLOT_COMBO)]],
     }},
 }
+
+# сколько бросков доступно в игре и «до xN» для списка игр
+MAX_X = {"dice": 216, "soccer": 25, "basket": 25, "darts": 36, "bowl": 36, "slots": 400}
 GAMES = {
-    g: {**d,
-        "outcomes": {n: v for n, (v, _) in d["outcomes"].items()},
-        "mult": {n: m for n, (_, m) in d["outcomes"].items()}}
+    g: {**d, "max_throws": max(d["layouts"]), "max_x": MAX_X[g],
+        "outcomes": {n: [o for row in rows for o in row] for n, rows in d["layouts"].items()}}
     for g, d in _RAW.items()
 }
 
 
-def mult(game, outcome, n):
-    # 1 бросок: множитель как в списке; n бросков: должны выиграть все -> x**n
-    return min(round(GAMES[game]["mult"][outcome] ** n, 2), MAX_MULT)
+@lru_cache(maxsize=None)
+def mult(game, n, idx):
+    """Множитель = 1 / точная вероятность исхода, обрезанный до сотых."""
+    g = GAMES[game]
+    pred = g["outcomes"][n][idx][1]
+    total = g["size"] ** n
+    hits = sum(1 for vs in product(range(1, g["size"] + 1), repeat=n) if pred(vs))
+    return min(total * 100 // hits / 100, MAX_MULT)
+
+
+def stake_label(bet: int, n: int) -> str:
+    """Ставка на бросок и общая сумма списания: «0.5 ×2 = 1»."""
+    return fmt(bet) if n == 1 else f"{fmt(bet)} ×{n} = {fmt(bet * n)}"
 
 
 def fmt(cents: int) -> str:
@@ -217,6 +468,17 @@ CREATE TABLE IF NOT EXISTS users(
     bet BIGINT NOT NULL DEFAULT 15
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'ru';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE users ADD COLUMN IF NOT EXISTS turnover BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_total BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS name_mode TEXT NOT NULL DEFAULT 'tg';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS nick TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS rb_units BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS referrer BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_units BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_claimed BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT;
+CREATE INDEX IF NOT EXISTS users_referrer_idx ON users(referrer);
 CREATE TABLE IF NOT EXISTS tx(
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL,
@@ -225,6 +487,22 @@ CREATE TABLE IF NOT EXISTS tx(
     created TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS tx_user_idx ON tx(user_id, id DESC);
+CREATE TABLE IF NOT EXISTS checks(
+    code TEXT PRIMARY KEY,
+    creator BIGINT NOT NULL,
+    amount BIGINT NOT NULL,
+    total INT NOT NULL,
+    used INT NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    created TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS checks_creator_idx ON checks(creator, created DESC);
+CREATE TABLE IF NOT EXISTS check_claims(
+    code TEXT NOT NULL,
+    user_id BIGINT NOT NULL,
+    created TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (code, user_id)
+);
 CREATE TABLE IF NOT EXISTS invoices(
     invoice_id BIGINT PRIMARY KEY,
     user_id BIGINT NOT NULL,
@@ -239,7 +517,8 @@ CREATE TABLE IF NOT EXISTS invoices(
 async def get_user(uid):
     return await pool.fetchrow(
         "INSERT INTO users(id) VALUES($1) "
-        "ON CONFLICT(id) DO UPDATE SET id = EXCLUDED.id RETURNING balance, bet, lang", uid)
+        "ON CONFLICT(id) DO UPDATE SET id = EXCLUDED.id "
+        "RETURNING balance, bet, lang, created, turnover, bonus_total, name_mode, nick", uid)
 
 
 async def add_balance(uid, cents, kind):
@@ -252,12 +531,17 @@ async def add_balance(uid, cents, kind):
 async def try_take(uid, cents) -> bool:
     async with pool.acquire() as conn, conn.transaction():
         r = await conn.execute(
-            "UPDATE users SET balance = balance - $1 WHERE id=$2 AND balance >= $1",
-            cents, uid)
+            "UPDATE users SET balance = balance - $1, turnover = turnover + $1, "
+            "rb_units = rb_units + $1 * $3 WHERE id=$2 AND balance >= $1",
+            cents, uid, RB_UNITS_PER_CENT)
         if r != "UPDATE 1":
             return False        # атомарно: двойное списание невозможно
         await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'bet',$2)",
                            uid, -cents)
+        await conn.execute(            # реферер (если есть) получает долю от оборота
+            "UPDATE users SET ref_units = ref_units + $1 * $3 "
+            "WHERE id = (SELECT referrer FROM users WHERE id=$2)",
+            cents, uid, REF_UNITS_PER_CENT)
         return True
 
 
@@ -284,11 +568,16 @@ def ib(text, data):
 
 def main_kb(lang):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [ib(T(lang, "play"), "m:play"), ib(T(lang, "wallet"), "m:wallet")],
-        [ib(T(lang, "bonus"), "soon"), ib(T(lang, "ref"), "soon")],
-        [ib(T(lang, "checks"), "soon"), ib(T(lang, "top"), "soon")],
-        [ib(T(lang, "settings"), "m:settings")],
+        [ib(T(lang, "earn"), "soon")],
+        [ib(T(lang, "vip"), "m:vip"), ib(T(lang, "profile"), "m:profile")],
+        [ib(T(lang, "bonus"), "soon"), ib(T(lang, "ref"), "m:ref")],
+        [ib(T(lang, "checks"), "m:checks"), ib(T(lang, "top"), "m:top")],
     ])
+
+
+def games_kb(lang):
+    btns = [ib(f"{d['emoji']} (до x{d['max_x']})", f"g:{k}") for k, d in GAMES.items()]
+    return InlineKeyboardMarkup(inline_keyboard=[btns[:3], btns[3:]])
 
 
 def wallet_kb(lang):
@@ -310,17 +599,23 @@ def settings_kb(lang):
 def game_kb(uid, lang):
     s = st(uid)
     g = GAMES[s["game"]]
+    n = s["throws"]
     rows = [[ib(("✅" if k == s["game"] else "") + v["emoji"], f"g:{k}")
              for k, v in GAMES.items()]]
-    rows.append([ib(("✅ " if s["throws"] == n else "") + T(lang, key), f"t:{n}")
-                 for n, key in ((1, "one"), (2, "two"))])
-    btns = [ib(f"{name} (x{mult(s['game'], name, s['throws']):g})", f"o:{i}")
-            for i, name in enumerate(g["outcomes"])]
-    wide = g.get("wide", 0)           # последние N кнопок — на всю ширину
-    paired, singles = btns[:len(btns) - wide], btns[len(btns) - wide:]
-    rows += [paired[i:i + 2] for i in range(0, len(paired), 2)]
-    rows += [[b] for b in singles]
-    rows.append([ib(T(lang, "back"), "m:main")])
+    rows.append([ib(("✅ " if n == i else "") + T(lang, key), f"t:{i}")
+                 for i, key in ((1, "one"), (2, "two"), (3, "three"))
+                 if i <= g["max_throws"]])
+    # в callback зашиты игра, число бросков и исход: старые сообщения с кнопками
+    # играют ровно то, что на них написано, а не текущее состояние
+    idx = 0
+    for row in g["layouts"][n]:
+        line = []
+        for name, _ in row:
+            line.append(ib(f"{name} (x{mult(s['game'], n, idx):g})",
+                           f"o:{s['game']}:{n}:{idx}"))
+            idx += 1
+        rows.append(line)
+    rows.append([ib(T(lang, "back"), "m:play")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -338,12 +633,23 @@ async def show(ev, text, markup):
 
 async def screen_main(ev, uid):
     u = await get_user(uid)
-    await show(ev, T(u["lang"], "main"), main_kb(u["lang"]))
+    alerts = f" - {ALERTS_URL}" if ALERTS_URL else ""
+    await show(ev, T(u["lang"], "main", alerts=alerts), main_kb(u["lang"]))
+
+
+async def screen_games(ev, uid):
+    """Список игр (до xN)."""
+    u = await get_user(uid)
+    text = T(u["lang"], "games_header", bet=fmt(u["bet"]), bal=fmt(u["balance"]))
+    await show(ev, text, games_kb(u["lang"]))
 
 
 async def screen_game(ev, uid):
     u = await get_user(uid)
-    text = T(u["lang"], "header", bet=fmt(u["bet"]), bal=fmt(u["balance"]))
+    s = st(uid)
+    s["throws"] = min(s["throws"], GAMES[s["game"]]["max_throws"])
+    text = T(u["lang"], "header", bet=stake_label(u["bet"], st(uid)["throws"]),
+             bal=fmt(u["balance"]))
     await show(ev, text, game_kb(uid, u["lang"]))
 
 
@@ -373,12 +679,402 @@ async def screen_tx(ev, uid):
         inline_keyboard=[[ib(T(lang, "back"), "m:wallet")]]))
 
 
+NICK_RE = re.compile(r"^[\w.\- ]{3,20}$")
+AWAIT_NICK = set()               # uid, от которых ждём никнейм
+
+
+async def screen_profile(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    tot = await pool.fetchrow(
+        "SELECT COALESCE(SUM(amount) FILTER (WHERE kind='deposit'), 0) AS dep, "
+        "COALESCE(-SUM(amount) FILTER (WHERE kind='withdraw'), 0) AS wd "
+        "FROM tx WHERE user_id=$1", uid)
+    name = html.escape(ev.from_user.full_name or str(uid))
+    text = T(lang, "profile_text",
+             name=f'<a href="tg://user?id={uid}">{name}</a>', id=uid,
+             reg=f"{u['created']:%d.%m.%Y}", bal=fmt(u["balance"]), turn=fmt(u["turnover"]),
+             bonus=fmt(u["bonus_total"]), dep=fmt(tot["dep"]), wd=fmt(tot["wd"]))
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [ib(T(lang, "deposit"), "m:deposit"), ib(T(lang, "withdraw"), "soon")],
+        [ib(T(lang, "tx"), "m:tx")],
+        [ib(T(lang, "settings"), "m:pset")],
+        [ib("🇷🇺 Русский" + (" ✓" if lang == "ru" else ""), "pl:ru"),
+         ib("🇺🇸 English" + (" ✓" if lang == "en" else ""), "pl:en")],
+        [ib(T(lang, "back2"), "m:main")],
+    ])
+    await show(ev, text, kb)
+
+
+async def screen_name_settings(ev, uid):
+    u = await get_user(uid)
+    lang, mode = u["lang"], u["name_mode"]
+    mark = lambda k: "✅ " if mode == k else ""
+    nick_label = T(lang, "nick") + (f": {u['nick']}" if u["nick"] else "")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [ib(mark("anon") + T(lang, "anon"), "pn:anon")],
+        [ib(mark("tg") + T(lang, "tgname"), "pn:tg"),
+         ib(mark("nick") + nick_label, "pn:nick")],
+        [ib(T(lang, "add_nick"), "pnick")],
+        [ib(T(lang, "back2"), "m:profile")],
+    ])
+    await show(ev, T(lang, "name_text"), kb)
+
+
+RANKS = [
+    {"ru": "Нет ранга", "en": "No rank", "icon": "✨", "need": 0},
+    {"ru": "Бронза", "en": "Bronze", "icon": "🥉", "need": 100_000,
+     "reward": 5, "reload": 3, "monthly": False},
+    {"ru": "Серебро", "en": "Silver", "icon": "🥈", "need": 500_000,
+     "reward": 20, "reload": 5, "monthly": False},
+    {"ru": "Платина I", "en": "Platinum I", "icon": "💠", "need": 2_500_000,
+     "reward": 75, "reload": 14, "monthly": True},
+]
+UNLOCK = {"reload": 1, "weekly": 1, "monthly": 3}     # с какого ранга доступен бонус
+
+
+def rank_of(turnover_cents):
+    return max(i for i, r in enumerate(RANKS) if turnover_cents >= r["need"])
+
+
+def fmt_big(cents):
+    ip, _, fp = fmt(cents).partition(".")
+    return f"{int(ip):,}".replace(",", " ") + (f".{fp}" if fp else "")
+
+
+async def screen_vip(ev, uid, i=0):
+    """i = 0: ваш прогресс; 1..3: карточки рангов (стрелки < >)."""
+    u = await get_user(uid)
+    lang, turn = u["lang"], u["turnover"]
+    cur = rank_of(turn)
+    if i == 0:
+        r = RANKS[cur]
+        if cur + 1 < len(RANKS):
+            nr = RANKS[cur + 1]
+            span = nr["need"] - r["need"]
+            pct = min(100.0, (turn - r["need"]) / span * 100)
+            f = int(pct // 10)
+            text = T(lang, "vip_home", icon=r["icon"], name=r[lang], pct=f"{pct:.2f}",
+                     bar="▰" * f + "▱" * (10 - f), nicon=nr["icon"], nname=nr[lang],
+                     turn=fmt_big(turn), left=fmt_big(nr["need"] - turn))
+        else:
+            text = T(lang, "vip_max", icon=r["icon"], name=r[lang], turn=fmt_big(turn))
+    else:
+        r = RANKS[i]
+        text = T(lang, "vip_card", icon=r["icon"], name=r[lang], need=fmt_big(r["need"]),
+                 reward=r["reward"], reload=r["reload"], monthly="✅" if r["monthly"] else "➖")
+    last = len(RANKS) - 1
+    lock = lambda k: "🔒 " if cur < UNLOCK[k] else ""
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [ib("<", f"vip:{max(i - 1, 0)}"), ib(RANKS[cur if i == 0 else i]["icon"], "noop"),
+         ib(">", f"vip:{min(i + 1, last)}")],
+        [ib(T(lang, "rb_btn"), "rb"), ib(lock("reload") + T(lang, "reload_btn"), "vb:reload")],
+        [ib(lock("weekly") + T(lang, "weekly_btn"), "vb:weekly"),
+         ib(lock("monthly") + T(lang, "monthly_btn"), "vb:monthly")],
+        [ib(T(lang, "more_btn"), "vipmore")],
+        [ib(T(lang, "back"), "m:main")],
+    ])
+    await show(ev, text, kb)
+
+
+async def rb_available(uid):
+    units = await pool.fetchval("SELECT rb_units FROM users WHERE id=$1", uid)
+    return (units or 0) // RB_UNIT
+
+
+async def screen_rakeback(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    cents = await rb_available(uid)
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [ib(T(lang, "rb_claim", a=fmt(cents)), "rb:claim")],
+        [ib(T(lang, "back"), "vip:0")],
+    ])
+    await show(ev, T(lang, "rb_text", a=fmt(cents)), kb)
+
+
+async def claim_rakeback(uid) -> int:
+    """Атомарно переводит накопленный рейкбек (целые центы) на баланс."""
+    async with pool.acquire() as conn, conn.transaction():
+        units = await conn.fetchval("SELECT rb_units FROM users WHERE id=$1 FOR UPDATE", uid)
+        cents = (units or 0) // RB_UNIT
+        if cents <= 0:
+            return 0
+        await conn.execute("UPDATE users SET rb_units = rb_units - $1, balance = balance + $2, "
+                           "bonus_total = bonus_total + $2 WHERE id=$3",
+                           cents * RB_UNIT, cents, uid)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'rakeback',$2)",
+                           uid, cents)
+        return cents
+
+
+BOT_USERNAME = None
+
+
+async def bot_username():
+    global BOT_USERNAME
+    if not BOT_USERNAME:
+        BOT_USERNAME = (await bot.me()).username
+    return BOT_USERNAME
+
+
+async def ref_link(uid):
+    return f"https://t.me/{await bot_username()}?start=U{uid}"
+
+
+async def screen_ref(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    row = await pool.fetchrow(
+        "SELECT ref_units, ref_claimed, (SELECT count(*) FROM users WHERE referrer=$1) AS n "
+        "FROM users WHERE id=$1", uid)
+    avail = row["ref_units"] // RB_UNIT
+    total = row["ref_claimed"] + avail
+    link = await ref_link(uid)
+    share = (f"https://t.me/share/url?url={quote(link, safe='')}"
+             f"&text={quote(T(lang, 'ref_invite_text'))}")
+    copy_btn = (InlineKeyboardButton(text=T(lang, "ref_copy"), copy_text=CopyTextButton(text=link))
+                if CopyTextButton else ib(T(lang, "ref_copy"), "refcopy"))
+    rows = [[InlineKeyboardButton(text=T(lang, "ref_invite"), url=share)], [copy_btn],
+            [ib(T(lang, "ref_list"), "reflist")]]
+    if avail > 0:
+        rows.append([ib(T(lang, "ref_claim", a=fmt(avail)), "ref:claim")])
+    rows += [[ib(T(lang, "more_btn"), "refmore")], [ib(T(lang, "back"), "m:main")]]
+    await show(ev, T(lang, "ref_text", link=link, n=row["n"], total=fmt(total), avail=fmt(avail)),
+               InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+async def claim_ref(uid) -> int:
+    async with pool.acquire() as conn, conn.transaction():
+        units = await conn.fetchval("SELECT ref_units FROM users WHERE id=$1 FOR UPDATE", uid)
+        cents = (units or 0) // RB_UNIT
+        if cents <= 0:
+            return 0
+        await conn.execute("UPDATE users SET ref_units = ref_units - $1, "
+                           "ref_claimed = ref_claimed + $2, balance = balance + $2 WHERE id=$3",
+                           cents * RB_UNIT, cents, uid)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'refbonus',$2)",
+                           uid, cents)
+        return cents
+
+
+# ---------- топ игроков ----------
+TOP_PERIODS = ("all", "today", "yday", "week", "month")
+TOP_TTL = 300                                  # кэш топ-10: 5 минут
+_top_cache = {}                                # period -> (время, [(id, оборот)])
+MEDALS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
+
+
+def top_source(period):
+    """SQL-подзапрос s(user_id, t) с оборотом за период (UTC) и его аргументы."""
+    if period == "all":
+        return "SELECT id AS user_id, turnover AS t FROM users WHERE turnover > 0", []
+    now = datetime.now(timezone.utc)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    lo, hi = {"today": (day, None), "yday": (day - timedelta(days=1), day),
+              "week": (now - timedelta(days=7), None),
+              "month": (now - timedelta(days=30), None)}[period]
+    hi = hi or now + timedelta(days=1)
+    return ("SELECT user_id, -SUM(amount) AS t FROM tx WHERE kind='bet' "
+            "AND created >= $1 AND created < $2 GROUP BY user_id"), [lo, hi]
+
+
+async def top_rows(period):
+    ts, rows = _top_cache.get(period, (0, None))
+    if rows is None or time.time() - ts > TOP_TTL:
+        src, args = top_source(period)
+        got = await pool.fetch(f"WITH s AS ({src}) SELECT user_id, t FROM s "
+                               "ORDER BY t DESC, user_id LIMIT 10", *args)
+        rows = [(r["user_id"], r["t"]) for r in got]
+        _top_cache[period] = (time.time(), rows)
+    return rows
+
+
+async def top_me(period, uid):
+    src, args = top_source(period)
+    k = len(args) + 1
+    r = await pool.fetchrow(
+        f"WITH s AS ({src}), m AS (SELECT COALESCE((SELECT t FROM s WHERE user_id=${k}), 0) "
+        "AS mine) SELECT mine, (SELECT count(*) FROM s WHERE t > mine) + 1 AS place FROM m",
+        *args, uid)
+    return r["mine"], r["place"]
+
+
+def public_name(r, lang):
+    """Имя в топе по настройке игрока: аноним / никнейм / имя Telegram."""
+    if r["name_mode"] == "anon":
+        return T(lang, "top_anon")
+    if r["name_mode"] == "nick" and r["nick"]:
+        return r["nick"]
+    return r["full_name"] or T(lang, "top_anon")
+
+
+async def screen_top(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [ib(T(lang, "top_players"), "top:players:all"), ib(T(lang, "top_chats"), "top:chats")],
+        [ib(T(lang, "back2"), "m:main")],
+    ])
+    await show(ev, T(lang, "top_choose"), kb)
+
+
+async def screen_top_players(ev, uid, period="all"):
+    u = await get_user(uid)
+    lang = u["lang"]
+    rows = await top_rows(period)
+    names = {}
+    if rows:
+        for r in await pool.fetch("SELECT id, name_mode, nick, full_name FROM users "
+                                  "WHERE id = ANY($1::bigint[])", [i for i, _ in rows]):
+            names[r["id"]] = public_name(r, lang)
+    lines = [f"{MEDALS[i]} {html.escape(names.get(pid, T(lang, 'top_anon')))}: {fmt_big(t)} $"
+             for i, (pid, t) in enumerate(rows)]
+    mine, place = await top_me(period, uid)
+    text = (T(lang, "top_title", p=T(lang, "pt_" + period)) + "\n\n"
+            f"<blockquote>{T(lang, 'top_upd')}</blockquote>\n\n"
+            + ("\n".join(lines) if lines else T(lang, "top_empty"))
+            + "\n\n" + T(lang, "top_you", t=fmt_big(mine), n=place))
+    lab = lambda p: f"• {T(lang, 'p_' + p)} •" if p == period else T(lang, "p_" + p)
+    cb = lambda p: ib(lab(p), f"top:players:{p}")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [ib("✅ " + T(lang, "top_players"), "noop"), ib(T(lang, "top_chats"), "top:chats")],
+        [cb("all"), cb("today")],
+        [cb("yday"), cb("week"), cb("month")],
+        [ib(T(lang, "back2"), "m:top")],
+    ])
+    await show(ev, text, kb)
+
+
+# ---------- чеки ----------
+CHECK_STATE = {}                 # uid -> {"step": "amount"|"count", "amount": cents}
+
+
+async def check_link(code):
+    return f"https://t.me/{await bot_username()}?start=C{code}"
+
+
+async def create_check(uid, amount, n) -> str | None:
+    """Резервирует amount*n с баланса и создаёт чек. None — не хватает средств."""
+    total = amount * n
+    code = secrets.token_urlsafe(8)
+    async with pool.acquire() as conn, conn.transaction():
+        r = await conn.execute("UPDATE users SET balance = balance - $1 "
+                               "WHERE id=$2 AND balance >= $1", total, uid)
+        if r != "UPDATE 1":
+            return None
+        await conn.execute("INSERT INTO checks(code, creator, amount, total) VALUES($1,$2,$3,$4)",
+                           code, uid, amount, n)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'check_out',$2)",
+                           uid, -total)
+    return code
+
+
+async def activate_check(uid, code):
+    """Возвращает ('ok', amount, creator, used, total) или ('used'|'gone'|'own',)."""
+    async with pool.acquire() as conn, conn.transaction():
+        ch = await conn.fetchrow("SELECT * FROM checks WHERE code=$1 FOR UPDATE", code)
+        if not ch or ch["status"] != "active" or ch["used"] >= ch["total"]:
+            return ("gone",)
+        if ch["creator"] == uid:
+            return ("own",)
+        ins = await conn.execute("INSERT INTO check_claims(code, user_id) VALUES($1,$2) "
+                                 "ON CONFLICT DO NOTHING", code, uid)
+        if ins != "INSERT 0 1":
+            return ("used",)
+        used = ch["used"] + 1
+        await conn.execute("UPDATE checks SET used=$1, status=$2 WHERE code=$3", used,
+                           "done" if used >= ch["total"] else "active", code)
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2",
+                           ch["amount"], uid)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'check_in',$2)",
+                           uid, ch["amount"])
+    return ("ok", ch["amount"], ch["creator"], used, ch["total"])
+
+
+async def revoke_check(uid, code) -> int:
+    """Отзывает активный чек создателя, возвращает остаток на баланс. 0 — нечего отзывать."""
+    async with pool.acquire() as conn, conn.transaction():
+        ch = await conn.fetchrow("SELECT * FROM checks WHERE code=$1 AND creator=$2 FOR UPDATE",
+                                 code, uid)
+        if not ch or ch["status"] != "active":
+            return 0
+        back = (ch["total"] - ch["used"]) * ch["amount"]
+        await conn.execute("UPDATE checks SET status='revoked' WHERE code=$1", code)
+        if back > 0:
+            await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", back, uid)
+            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'check_back',$2)",
+                               uid, back)
+        return back
+
+
+async def screen_checks(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [ib(T(lang, "ck_create"), "ck:new")],
+        [InlineKeyboardButton(text=T(lang, "ck_chat"), switch_inline_query="")],
+        [ib(T(lang, "ck_mine"), "ck:list")],
+        [ib(T(lang, "back"), "m:main")],
+    ])
+    await show(ev, T(lang, "checks_text"), kb)
+
+
+async def screen_check_view(ev, uid, code):
+    u = await get_user(uid)
+    lang = u["lang"]
+    ch = await pool.fetchrow("SELECT * FROM checks WHERE code=$1 AND creator=$2", code, uid)
+    if not ch:
+        return await ev.answer()
+    link = await check_link(code)
+    share = (f"https://t.me/share/url?url={quote(link, safe='')}"
+             f"&text={quote(T(lang, 'ck_msg', a=fmt(ch['amount'])))}")
+    rows = []
+    if ch["status"] == "active":
+        rows.append([InlineKeyboardButton(text=T(lang, "ck_share"), url=share)])
+        rows.append([ib(T(lang, "ck_revoke"), f"ck:rv:{code}")])
+    rows.append([ib(T(lang, "back"), "ck:list")])
+    text = T(lang, "ck_view", a=fmt(ch["amount"]), n=ch["total"], tot=fmt(ch["amount"] * ch["total"]),
+             u=ch["used"], st=T(lang, "ck_st_" + ch["status"]), link=link)
+    await show(ev, text, InlineKeyboardMarkup(inline_keyboard=rows))
+
+
 # ---------- команды и кнопки ----------
 @dp.message(Command("start"))
-async def cmd_start(m: Message):
-    u = await get_user(m.from_user.id)
-    await m.answer(T(u["lang"], "welcome"), reply_markup=reply_kb(u["lang"]))
-    await screen_main(m, m.from_user.id)
+async def cmd_start(m: Message, command: CommandObject):
+    uid = m.from_user.id
+    arg = (command.args or "").strip()
+    ref = None
+    mt = re.fullmatch(r"U(\d+)", arg)
+    if mt:
+        ref = int(mt.group(1))
+    elif re.fullmatch(r"C[\w-]{4,32}", arg):       # ссылка чека: реферер — создатель чека
+        ref = await pool.fetchval("SELECT creator FROM checks WHERE code=$1", arg[1:])
+    if ref:                                 # реферал засчитывается только новому игроку
+        if (ref != uid and not await pool.fetchval("SELECT 1 FROM users WHERE id=$1", uid)
+                and await pool.fetchval("SELECT 1 FROM users WHERE id=$1", ref)):
+            await pool.execute("INSERT INTO users(id, referrer) VALUES($1,$2) "
+                               "ON CONFLICT DO NOTHING", uid, ref)
+    u = await get_user(uid)
+    lang = u["lang"]
+    await pool.execute("UPDATE users SET full_name=$1 WHERE id=$2", m.from_user.full_name, uid)
+    await m.answer(T(lang, "welcome"), reply_markup=reply_kb(lang))
+    if arg.startswith("C") and len(arg) > 4:
+        res = await activate_check(uid, arg[1:])
+        if res[0] == "ok":
+            u = await get_user(uid)
+            await m.answer(T(lang, "ck_ok", a=fmt(res[1]), bal=fmt(u["balance"])))
+            try:
+                cu = await get_user(res[2])
+                await bot.send_message(res[2], T(cu["lang"], "ck_creator_note", u=res[3], n=res[4]))
+            except Exception:
+                logging.exception("check notify failed")
+        else:
+            await m.answer(T(lang, "ck_" + res[0]))
+        return await screen_main(m, uid)
+    if arg == "checks":
+        return await screen_checks(m, uid)
+    await screen_main(m, uid)
 
 
 @dp.message(Command("wallet"))
@@ -388,7 +1084,7 @@ async def cmd_wallet(m: Message):
 
 @dp.message(Command("game"))
 async def cmd_game(m: Message):
-    await screen_game(m, m.from_user.id)
+    await screen_games(m, m.from_user.id)
 
 
 @dp.message(Command("lang"))
@@ -400,10 +1096,12 @@ async def cmd_lang(m: Message):
 async def reply_buttons(m: Message):
     action = ACTION_BY_TEXT[m.text]
     uid = m.from_user.id
+    AWAIT_NICK.discard(uid)
+    CHECK_STATE.pop(uid, None)
     if action == "r_bal":
         await screen_wallet(m, uid)
     elif action == "r_play":
-        await screen_game(m, uid)
+        await screen_games(m, uid)
     else:
         await screen_main(m, uid)
 
@@ -412,9 +1110,12 @@ async def reply_buttons(m: Message):
 async def nav(c: CallbackQuery):
     uid = c.from_user.id
     where = c.data[2:]
-    screens = {"main": screen_main, "play": screen_game, "wallet": screen_wallet,
+    AWAIT_NICK.discard(uid)
+    CHECK_STATE.pop(uid, None)
+    screens = {"main": screen_main, "play": screen_games, "wallet": screen_wallet,
                "settings": screen_settings, "tx": screen_tx,
-               "deposit": screen_deposit}
+               "deposit": screen_deposit, "profile": screen_profile, "vip": screen_vip, "ref": screen_ref, "top": screen_top, "checks": screen_checks,
+               "pset": screen_name_settings}
     await screens[where](c, uid)
 
 
@@ -440,11 +1141,287 @@ async def set_lang(c: CallbackQuery):
 async def choose(c: CallbackQuery):
     uid = c.from_user.id
     kind, val = c.data.split(":")
+    s = st(uid)
     if kind == "g":
-        st(uid)["game"] = val
+        if val not in GAMES:
+            return await c.answer()
+        s["game"] = val
     else:
-        st(uid)["throws"] = int(val)
+        s["throws"] = int(val)
+    s["throws"] = max(1, min(s["throws"], GAMES[s["game"]]["max_throws"]))
     await screen_game(c, uid)
+
+
+@dp.callback_query(F.data == "refcopy")
+async def ref_copy(c: CallbackQuery):
+    await c.answer()
+    await c.message.answer(f"<code>{await ref_link(c.from_user.id)}</code>")
+
+
+@dp.callback_query(F.data == "refmore")
+async def ref_more(c: CallbackQuery):
+    u = await get_user(c.from_user.id)
+    await show(c, T(u["lang"], "ref_more"), InlineKeyboardMarkup(
+        inline_keyboard=[[ib(T(u["lang"], "back"), "m:ref")]]))
+
+
+@dp.callback_query(F.data == "reflist")
+async def ref_list(c: CallbackQuery):
+    uid = c.from_user.id
+    u = await get_user(uid)
+    lang = u["lang"]
+    rows = await pool.fetch("SELECT id, turnover, name_mode, nick, full_name FROM users "
+                            "WHERE referrer=$1 ORDER BY turnover DESC, id LIMIT 20", uid)
+    lines = []
+    for i, r in enumerate(rows, 1):
+        if r["name_mode"] == "anon":
+            name = T(lang, "ref_anon")
+        elif r["name_mode"] == "nick" and r["nick"]:
+            name = r["nick"]
+        else:
+            name = r["full_name"] or str(r["id"])
+        lines.append(f"{i}. {html.escape(name)} — {fmt_big(r['turnover'])} $")
+    text = T(lang, "ref_list_title") + "\n\n" + ("\n".join(lines) if lines
+                                                 else T(lang, "ref_list_empty"))
+    await show(c, text, InlineKeyboardMarkup(
+        inline_keyboard=[[ib(T(lang, "back"), "m:ref")]]))
+
+
+@dp.callback_query(F.data == "ref:claim")
+async def ref_claim(c: CallbackQuery):
+    uid = c.from_user.id
+    u = await get_user(uid)
+    got = await claim_ref(uid)
+    if not got:
+        return await c.answer(T(u["lang"], "rb_none"), show_alert=True)
+    await c.answer(T(u["lang"], "rb_got", a=fmt(got)), show_alert=True)
+    await screen_ref(c, uid)
+
+
+@dp.callback_query(F.data.startswith("top:"))
+async def top_nav(c: CallbackQuery):
+    parts = c.data.split(":")
+    if parts[1] == "players" and len(parts) == 3 and parts[2] in TOP_PERIODS:
+        return await screen_top_players(c, c.from_user.id, parts[2])
+    u = await get_user(c.from_user.id)           # «Топ чатов» — пока без чатов в боте
+    await c.answer(T(u["lang"], "soon"), show_alert=True)
+
+
+def waiting_check(m: Message) -> bool:
+    t = m.text or ""
+    return (m.from_user.id in CHECK_STATE and not t.startswith("/")
+            and t not in ACTION_BY_TEXT)
+
+
+def parse_money(text):
+    mt = re.fullmatch(r"\s*(\d+(?:[.,]\d{1,2})?)\s*\$?\s*", text or "")
+    return round(float(mt.group(1).replace(",", ".")) * 100) if mt else None
+
+
+async def finish_check(ev, uid, n):
+    """ev — CallbackQuery или Message; создаёт чек и показывает ссылку."""
+    u = await get_user(uid)
+    lang = u["lang"]
+    st_ = CHECK_STATE.get(uid)
+    if not st_ or st_.get("step") != "count" or not 1 <= n <= CHECK_MAX_N:
+        return await alert(ev, T(lang, "ck_bad"))
+    amount = st_["amount"]
+    code = await create_check(uid, amount, n)
+    if not code:
+        return await alert(ev, T(lang, "no_funds"))
+    CHECK_STATE.pop(uid, None)
+    link = await check_link(code)
+    share = (f"https://t.me/share/url?url={quote(link, safe='')}"
+             f"&text={quote(T(lang, 'ck_msg', a=fmt(amount)))}")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=T(lang, "ck_share"), url=share)],
+        [ib(T(lang, "ck_mine"), "ck:list")], [ib(T(lang, "back"), "m:checks")]])
+    await show(ev, T(lang, "ck_done", a=fmt(amount), n=n, tot=fmt(amount * n), link=link), kb)
+
+
+@dp.callback_query(F.data.startswith("ck:"))
+async def ck_nav(c: CallbackQuery):
+    uid = c.from_user.id
+    u = await get_user(uid)
+    lang = u["lang"]
+    parts = c.data.split(":")
+    act = parts[1]
+    cancel_kb = InlineKeyboardMarkup(inline_keyboard=[[ib(T(lang, "ck_cancel"), "m:checks")]])
+    if act == "new":
+        AWAIT_NICK.discard(uid)
+        CHECK_STATE[uid] = {"step": "amount"}
+        return await show(c, T(lang, "ck_ask_amount", lo=fmt(CHECK_MIN_C), hi=fmt(CHECK_MAX_C)),
+                          cancel_kb)
+    if act == "n" and len(parts) == 3 and parts[2].isdigit():
+        return await finish_check(c, uid, int(parts[2]))
+    if act == "list":
+        rows = await pool.fetch("SELECT code, amount, total, used, status FROM checks "
+                                "WHERE creator=$1 ORDER BY created DESC LIMIT 10", uid)
+        kb_rows = [[ib(f"{'🟢' if r['status'] == 'active' else '⚪'} {fmt(r['amount'])} $ × "
+                       f"{r['total']} ({r['used']}/{r['total']})", f"ck:v:{r['code']}")]
+                   for r in rows]
+        kb_rows.append([ib(T(lang, "back"), "m:checks")])
+        text = T(lang, "ck_list_title") if rows else T(lang, "ck_list_empty")
+        return await show(c, text, InlineKeyboardMarkup(inline_keyboard=kb_rows))
+    if act == "v" and len(parts) == 3:
+        return await screen_check_view(c, uid, parts[2])
+    if act == "rv" and len(parts) == 3:
+        back = await revoke_check(uid, parts[2])
+        if not back:
+            return await c.answer(T(lang, "ck_gone"), show_alert=True)
+        await c.answer(T(lang, "ck_revoked", a=fmt(back)), show_alert=True)
+        return await screen_check_view(c, uid, parts[2])
+    await c.answer()
+
+
+@dp.message(F.text, waiting_check)
+async def check_input(m: Message):
+    uid = m.from_user.id
+    u = await get_user(uid)
+    lang = u["lang"]
+    st_ = CHECK_STATE[uid]
+    if st_["step"] == "amount":
+        cents = parse_money(m.text)
+        if cents is None or not CHECK_MIN_C <= cents <= CHECK_MAX_C:
+            return await m.answer(T(lang, "ck_bad"), parse_mode=None)
+        st_.update(step="count", amount=cents)
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [ib(str(n), f"ck:n:{n}") for n in (1, 5, 10)],
+            [ib(str(n), f"ck:n:{n}") for n in (25, 50, 100)],
+            [ib(T(lang, "ck_cancel"), "m:checks")]])
+        return await m.answer(T(lang, "ck_ask_count", a=fmt(cents), mx=CHECK_MAX_N),
+                              reply_markup=kb)
+    if not m.text.strip().isdigit():
+        return await m.answer(T(lang, "ck_bad"), parse_mode=None)
+    await finish_check(m, uid, int(m.text.strip()))
+
+
+@dp.inline_query()
+async def inline_checks(q: InlineQuery):
+    """«Создать из чата»: в любом чате @бот выдаёт ваши активные чеки для отправки.
+    Нужно включить inline-режим у бота в @BotFather (/setinline)."""
+    uid = q.from_user.id
+    u = await get_user(uid)
+    lang = u["lang"]
+    rows = await pool.fetch("SELECT code, amount, total, used FROM checks WHERE creator=$1 "
+                            "AND status='active' ORDER BY created DESC LIMIT 20", uid)
+    results = []
+    for r in rows:
+        link = await check_link(r["code"])
+        left = r["total"] - r["used"]
+        results.append(InlineQueryResultArticle(
+            id=r["code"], title=f"🧾 {fmt(r['amount'])} $ × {left}",
+            description=T(lang, "ck_msg", a=fmt(r["amount"])),
+            input_message_content=InputTextMessageContent(
+                message_text=T(lang, "ck_msg", a=fmt(r["amount"])), parse_mode=None),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=T(lang, "ck_get", a=fmt(r["amount"])), url=link)]])))
+    button = InlineQueryResultsButton(text=T(lang, "ck_create"), start_parameter="checks")
+    await q.answer(results, cache_time=0, is_personal=True, button=button)
+
+
+@dp.callback_query(F.data == "noop")
+async def noop(c: CallbackQuery):
+    await c.answer()
+
+
+@dp.callback_query(F.data.startswith("vip:"))
+async def vip_nav(c: CallbackQuery):
+    try:
+        i = int(c.data[4:])
+    except ValueError:
+        return await c.answer()
+    await screen_vip(c, c.from_user.id, max(0, min(i, len(RANKS) - 1)))
+
+
+@dp.callback_query(F.data == "vipmore")
+async def vip_more(c: CallbackQuery):
+    u = await get_user(c.from_user.id)
+    await show(c, T(u["lang"], "vip_more"), InlineKeyboardMarkup(
+        inline_keyboard=[[ib(T(u["lang"], "back"), "vip:0")]]))
+
+
+@dp.callback_query(F.data.startswith("vb:"))
+async def vip_bonus(c: CallbackQuery):
+    """Релоад / еженедельный / ежемесячный: закрыты рангом.
+    Сама выдача этих бонусов в видео не показана — пока «Скоро»."""
+    kind = c.data[3:]
+    if kind not in UNLOCK:
+        return await c.answer()
+    u = await get_user(c.from_user.id)
+    lang = u["lang"]
+    need = UNLOCK[kind]
+    if rank_of(u["turnover"]) < need:
+        return await c.answer(T(lang, "locked", rank=RANKS[need][lang]), show_alert=True)
+    await c.answer(T(lang, "soon"), show_alert=True)
+
+
+@dp.callback_query(F.data == "rb")
+async def rb_open(c: CallbackQuery):
+    await screen_rakeback(c, c.from_user.id)
+
+
+@dp.callback_query(F.data == "rb:claim")
+async def rb_claim(c: CallbackQuery):
+    uid = c.from_user.id
+    u = await get_user(uid)
+    got = await claim_rakeback(uid)
+    if not got:
+        return await c.answer(T(u["lang"], "rb_none"), show_alert=True)
+    await c.answer(T(u["lang"], "rb_got", a=fmt(got)), show_alert=True)
+    await screen_rakeback(c, uid)
+
+
+@dp.callback_query(F.data.startswith("pl:"))
+async def profile_lang(c: CallbackQuery):
+    uid = c.from_user.id
+    lang = c.data[3:]
+    if lang not in TXT:
+        return await c.answer()
+    await get_user(uid)
+    await pool.execute("UPDATE users SET lang=$1 WHERE id=$2", lang, uid)
+    await screen_profile(c, uid)
+    await c.message.answer(T(lang, "lang_ok"), reply_markup=reply_kb(lang))
+
+
+@dp.callback_query(F.data.startswith("pn:"))
+async def name_mode(c: CallbackQuery):
+    uid = c.from_user.id
+    mode = c.data[3:]
+    u = await get_user(uid)
+    if mode not in ("anon", "tg", "nick"):
+        return await c.answer()
+    if mode == "nick" and not u["nick"]:
+        return await c.answer(T(u["lang"], "nick_first"), show_alert=True)
+    await pool.execute("UPDATE users SET name_mode=$1 WHERE id=$2", mode, uid)
+    await screen_name_settings(c, uid)
+
+
+@dp.callback_query(F.data == "pnick")
+async def nick_ask(c: CallbackQuery):
+    u = await get_user(c.from_user.id)
+    AWAIT_NICK.add(c.from_user.id)
+    CHECK_STATE.pop(c.from_user.id, None)
+    await c.answer()
+    await c.message.answer(T(u["lang"], "nick_prompt"))
+
+
+def waiting_nick(m: Message) -> bool:
+    t = m.text or ""
+    return (m.from_user.id in AWAIT_NICK and not t.startswith("/")
+            and t not in ACTION_BY_TEXT)
+
+
+@dp.message(F.text, waiting_nick)
+async def nick_set(m: Message):
+    uid = m.from_user.id
+    u = await get_user(uid)
+    nick = m.text.strip()
+    if not NICK_RE.match(nick):
+        return await m.answer(T(u["lang"], "nick_bad"), parse_mode=None)
+    AWAIT_NICK.discard(uid)
+    await pool.execute("UPDATE users SET nick=$1, name_mode='nick' WHERE id=$2", nick, uid)
+    await screen_name_settings(m, uid)
 
 
 # ---------- ставка ----------
@@ -483,39 +1460,53 @@ async def bare_number(m: Message):
 @dp.callback_query(F.data.startswith("o:"))
 async def place_bet(c: CallbackQuery):
     uid = c.from_user.id
-    s = st(uid)
-    game = GAMES[s["game"]]
-    name = list(game["outcomes"])[int(c.data[2:])]
+    try:
+        _, gkey, nthrows, idx = c.data.split(":")
+        game = GAMES[gkey]
+        n = int(nthrows)
+        if n not in game["layouts"]:
+            raise ValueError
+        name, pred = game["outcomes"][n][int(idx)]
+        if int(idx) < 0:
+            raise IndexError
+            raise ValueError
+    except (ValueError, KeyError, IndexError):
+        return await c.answer()                      # устаревшая кнопка
     if LOCKS[uid].locked():
         u = await get_user(uid)
         return await c.answer(T(u["lang"], "wait"))
     async with LOCKS[uid]:
         u = await get_user(uid)
-        lang, bet = u["lang"], u["bet"]
-        if not await try_take(uid, bet):            # списываем ДО броска
+        lang = u["lang"]
+        stake = u["bet"] * n                        # n бросков = n ставок
+        if not await try_take(uid, stake):          # списываем ДО броска
             return await c.answer(T(lang, "no_funds"), show_alert=True)
         await c.answer()
         try:
             values = []
-            for _ in range(s["throws"]):
+            for _ in range(n):
                 msg = await bot.send_dice(c.message.chat.id, emoji=game["emoji"])
                 values.append(msg.dice.value)
             await asyncio.sleep(4.5)                # ждём анимацию
         except Exception:
             logging.exception("dice failed")
-            await add_balance(uid, bet, "refund")   # сбой Telegram: возврат ставки
+            await add_balance(uid, stake, "refund")  # сбой Telegram: возврат ставки
             return await bot.send_message(c.message.chat.id, T(lang, "err"))
 
-        if all(v in game["outcomes"][name] for v in values):
-            prize = round(bet * mult(s["game"], name, s["throws"]))
+        if pred(values):
+            gross = round(stake * mult(gkey, n, int(idx)))
+            fee = round(gross * COMMISSION)
+            prize = gross - fee
             await add_balance(uid, prize, "win")
-            text = T(lang, "win", o=name, p=fmt(prize))
+            text = T(lang, "win", o=name, p=fmt(prize), f=fmt(fee),
+                     pc=f"{COMMISSION * 100:g}")
         else:
-            text = T(lang, "lose", o=name, b=fmt(bet))
+            text = T(lang, "lose", o=name, b=fmt(stake))
         u = await get_user(uid)
         await bot.send_message(
             c.message.chat.id,
-            f"{text}\n\n" + T(lang, "header", bet=fmt(u["bet"]), bal=fmt(u["balance"])),
+            f"{text}\n\n" + T(lang, "header", bet=stake_label(u["bet"], st(uid)["throws"]),
+                              bal=fmt(u["balance"])),
             reply_markup=game_kb(uid, lang))
 
 
@@ -709,13 +1700,17 @@ async def give(m: Message, command: CommandObject):
 
 
 # ---------- бэкапы ----------
+BACKUP_COLS = ["id", "balance", "bet", "turnover", "bonus_total", "rb_units",
+               "referrer", "ref_units", "ref_claimed"]
+
+
 async def send_backup():
-    rows = await pool.fetch("SELECT id, balance, bet FROM users ORDER BY id")
+    rows = await pool.fetch(f"SELECT {', '.join(BACKUP_COLS)} FROM users ORDER BY id")
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["id", "balance", "bet"])
+    w.writerow(BACKUP_COLS)
     for r in rows:
-        w.writerow([r["id"], r["balance"], r["bet"]])
+        w.writerow([r[c] if r[c] is not None else "" for c in BACKUP_COLS])
     name = f"users_{datetime.now(timezone.utc):%Y%m%d_%H%M}.csv"
     await bot.send_document(ADMIN_ID, BufferedInputFile(buf.getvalue().encode(), name),
                             caption=f"backup, пользователей: {len(rows)}")
@@ -743,12 +1738,17 @@ async def restore(m: Message):
     if m.from_user.id != ADMIN_ID:
         return
     data = (await bot.download(m.document)).read().decode()
+    cols = BACKUP_COLS[1:]
     async with pool.acquire() as conn, conn.transaction():
         for r in csv.DictReader(io.StringIO(data)):
+            vals = [int(r[c]) if r.get(c) not in (None, "") else (None if c == "referrer" else 0)
+                    for c in cols]
             await conn.execute(
-                "INSERT INTO users(id, balance, bet) VALUES($1,$2,$3) "
-                "ON CONFLICT(id) DO UPDATE SET balance=EXCLUDED.balance, bet=EXCLUDED.bet",
-                int(r["id"]), int(r["balance"]), int(r["bet"]))
+                f"INSERT INTO users(id, {', '.join(cols)}) "
+                f"VALUES($1, {', '.join(f'${i + 2}' for i in range(len(cols)))}) "
+                f"ON CONFLICT(id) DO UPDATE SET "
+                + ", ".join(f"{c}=EXCLUDED.{c}" for c in cols),
+                int(r["id"]), *vals)
     await m.answer("Восстановлено")
 
 
