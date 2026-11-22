@@ -75,11 +75,11 @@ if REQUIRED_CHANNEL.lstrip("-").isdigit():
 SUB_URL = os.environ.get("SUB_URL", "").strip() or (
     f"https://t.me/{REQUIRED_CHANNEL[1:]}"
     if isinstance(REQUIRED_CHANNEL, str) and REQUIRED_CHANNEL.startswith("@") else "")
-MIN_DEP, MAX_DEP = 1, 1000          # пополнение в долларах
-DEP_AMOUNTS = (1, 5, 10, 25, 50)
+MIN_DEP, MAX_DEP = 0.1, 1000          # пополнение в долларах
+DEP_AMOUNTS = (0.1, 1, 5, 10, 25, 50)
 # Пополнение Telegram Stars (XTR): курс 50 ⭐ = 1 $ -> 1 ⭐ = 2 цента. Меняется переменной STAR_C.
 STAR_C = int(os.environ.get("STAR_C", "2"))
-STAR_PACKS = (50, 100, 250, 500, 1250)
+STAR_PACKS = (5, 50, 100, 250, 500, 1250)
 STAR_MAX = min(10000, max(1, MAX_DEP * 100 // STAR_C))   # потолок за один счёт (в звёздах)
 
 # Рейкбек: оценочная прибыль казино = 5% оборота, игроку возвращается 15% от неё
