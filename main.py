@@ -206,7 +206,7 @@ TXT = {
         "lose": "😔 «{o}» не сыграло. −{b} $",
         "err": "Ошибка, ставка возвращена",
         "bet_ok": "✅ Ставка: {b} $",
-        "bet_range": "Ставка от {lo} до {hi} $",
+        "bet_min": "Минимальная ставка — {lo} $",
         "bet_prompt": "Отправьте ставку, например: ставка 0.5\nТекущая ставка: {b} $",
         "tx_title": "💼 Последние транзакции (UTC)",
         "tx_empty": "Транзакций пока нет",
@@ -378,7 +378,7 @@ TXT = {
         "lose": "😔 «{o}» did not hit. −{b} $",
         "err": "Error, stake refunded",
         "bet_ok": "✅ Stake: {b} $",
-        "bet_range": "Stake from {lo} to {hi} $",
+        "bet_min": "Minimum stake is {lo} $",
         "bet_prompt": "Send a stake, e.g.: stake 0.5\nCurrent stake: {b} $",
         "tx_title": "💼 Recent transactions (UTC)",
         "tx_empty": "No transactions yet",
@@ -2012,8 +2012,8 @@ async def apply_bet(m: Message, raw: str):
     if not mt:
         return await m.answer(T(lang, "bet_prompt", b=fmt(u["bet"])))
     cents = round(float(mt.group(1).replace(",", ".")) * 100)
-    if not MIN_BET_C <= cents <= MAX_BET_C:
-        return await m.answer(T(lang, "bet_range", lo=fmt(MIN_BET_C), hi=fmt(MAX_BET_C)))
+    if cents < MIN_BET_C:
+        return await m.answer(T(lang, "bet_min", lo=fmt(MIN_BET_C)))
     await pool.execute("UPDATE users SET bet=$1 WHERE id=$2", cents, m.from_user.id)
     await m.answer(T(lang, "bet_ok", b=fmt(cents)))
 
@@ -2367,13 +2367,6 @@ async def place_bet(c: CallbackQuery):
         u = await get_user(uid)
         lang = u["lang"]
         stake = u["bet"] * n                        # n бросков = n ставок
-        if MAX_WIN_C:                               # лимит возможного выигрыша под размер банка
-            potential = round(stake * mult(gkey, n, int(idx)) * (1 - COMMISSION))
-            if potential > MAX_WIN_C:
-                b = int(MAX_WIN_C / (mult(gkey, n, int(idx)) * (1 - COMMISSION)) / n)
-                text = (T(lang, "max_win", w=fmt(MAX_WIN_C), b=fmt(b)) if b >= MIN_BET_C
-                        else T(lang, "max_win_na", w=fmt(MAX_WIN_C)))
-                return await c.answer(text, show_alert=True)
         try:
             taken = await try_take(uid, stake)      # списываем ДО броска
         except Exception:
