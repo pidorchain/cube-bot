@@ -1619,8 +1619,11 @@ async def cmd_reset_balances(m: Message):
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         ib("✅ Да, обнулить всем", "resetbal:yes"), ib("Отмена", "resetbal:no")]])
     await m.answer(
-        f"⚠️ Обнулить баланс у ВСЕХ игроков?\n\nИгроков с балансом: {r['n']}\n"
-        f"Общая сумма: {fmt(r['s'])} $\n\n"
+        f"⚠️ Обнулить ВСЁ у ВСЕХ игроков?\n\nИгроков с балансом: {r['n']}\n"
+        f"Общая сумма балансов: {fmt(r['s'])} $\n\n"
+        "Будет сброшено: баланс, оборот и VIP-ранг, накопленный рейкбек и реф. доход, "
+        "счётчик выданных бонусов, прогресс релоада/еженедельного/ежемесячного.\n"
+        "Не затрагиваются: рефералы (кто кого привёл), история операций, заявки на вывод.\n\n"
         "Действие необратимо. Перед этим сделайте /backup.", reply_markup=kb)
 
 
@@ -1636,9 +1639,12 @@ async def reset_balances_confirm(c: CallbackQuery):
         await conn.execute(
             "INSERT INTO tx(user_id, kind, amount) SELECT id, 'take', -balance "
             "FROM users WHERE balance > 0")
-        res = await conn.execute("UPDATE users SET balance = 0 WHERE balance > 0")
+        res = await conn.execute(
+            "UPDATE users SET balance = 0, turnover = 0, rb_units = 0, ref_units = 0, "
+            "bonus_total = 0, rl_at = NULL, rl_turn = 0, wk_at = NULL, wk_turn = 0, "
+            "mo_at = NULL, mo_turn = 0")
     await c.answer()
-    await c.message.edit_text(f"✅ Балансы обнулены ({res}).", reply_markup=None)
+    await c.message.edit_text(f"✅ Всё обнулено ({res}).", reply_markup=None)
 
 
 @dp.message(Command("bank"))
