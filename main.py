@@ -355,6 +355,8 @@ def P(name, fn):
 
 DICE_NUMS = [[S(str(i), {i}) for i in (1, 2, 3)], [S(str(i), {i}) for i in (4, 5, 6)]]
 EVEN, ODD, LOW, HIGH = {2, 4, 6}, {1, 3, 5}, {1, 2, 3}, {4, 5, 6}
+# ⚽ ПРОВЕРЬТЕ через /test ⚽ и поправьте номера под анимацию:
+SOC_CENTER, SOC_CORNER, SOC_POST_GOAL, SOC_POST_MISS = 3, 4, 5, 2
 SOCCER_GOAL, SOCCER_MISS = {3, 4, 5}, {1, 2}
 BASKET_GOAL, BASKET_MISS = {4, 5}, {1, 2, 3}
 SLOT_COMBO = {1, 22, 43, 64}
@@ -392,12 +394,12 @@ _RAW = {
               [P("Произвед > 108", lambda v: v[0] * v[1] * v[2] > 108)]],
     }},
     "soccer": {"emoji": "⚽", "size": 5, "layouts": {
-        1: [[S("Гол в центр", {3}), S("Гол в угол", {4})],
-            [S("Гол от штанги", {5}), S("Любой гол", SOCCER_GOAL)],
-            [S("Удар об штангу", {2, 5}), S("Промах", SOCCER_MISS)]],
-        2: [[S("Гол в центр", {3}), S("Гол в угол", {4})],
-            [S("Гол от штанги", {5}), S("Любой гол", SOCCER_GOAL)],
-            [S("Удар об штангу", {2, 5}), S("Промах", SOCCER_MISS)]]
+        1: [[S("Гол в центр", {SOC_CENTER}), S("Гол в угол", {SOC_CORNER})],
+            [S("Гол от штанги", {SOC_POST_GOAL}), S("Любой гол", SOCCER_GOAL)],
+            [S("Удар об штангу", {SOC_POST_MISS, SOC_POST_GOAL}), S("Промах", SOCCER_MISS)]],
+        2: [[S("Гол в центр", {SOC_CENTER}), S("Гол в угол", {SOC_CORNER})],
+            [S("Гол от штанги", {SOC_POST_GOAL}), S("Любой гол", SOCCER_GOAL)],
+            [S("Удар об штангу", {SOC_POST_MISS, SOC_POST_GOAL}), S("Промах", SOCCER_MISS)]]
            + goal_miss(SOCCER_GOAL, SOCCER_MISS),
     }},
     "basket": {"emoji": "🏀", "size": 5, "layouts": {
@@ -1626,6 +1628,8 @@ async def place_bet(c: CallbackQuery):
                      pc=f"{COMMISSION * 100:g}")
         else:
             text = T(lang, "lose", o=name, b=fmt(stake))
+        if is_admin(uid):
+            text += f"\n🔧 value: {values}"
         u = await get_user(uid)
         await bot.send_message(
             c.message.chat.id,
