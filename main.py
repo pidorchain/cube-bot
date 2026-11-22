@@ -21,7 +21,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandObject
-from aiogram.types import (Message, CallbackQuery, BufferedInputFile, BotCommand,
+from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, BufferedInputFile, BotCommand,
                            InlineQuery, InlineQueryResultArticle, InputTextMessageContent,
                            InlineQueryResultsButton,
                            InlineKeyboardMarkup, InlineKeyboardButton,
@@ -189,6 +189,27 @@ TXT = {
         "k_bet": "Ставка", "k_win": "Выигрыш", "k_give": "Пополнение", "k_refund": "Возврат",
         "one": "1 Бросок", "two": "2 Броска", "three": "3 Броска",
         "k_deposit": "Пополнение",
+        "k_spin": "Бонус спин",
+        "earn_text": "🤑 Зарабатывай на чатах 50% с прибыли казино!\n\n"
+                     "Новые пользователи, которые не заходили в бота, автоматически "
+                     "становятся вашими рефералами, как только вступят в чат.",
+        "earn_chats": "💬 Ваши чаты (рефералов из чата):",
+        "earn_none": "У вас пока нет чатов. Добавьте бота в чат, чтобы начать зарабатывать.",
+        "earn_add": "➕ Добавить бота в чат",
+        "earn_refs": "🤝 Реф. программа",
+        "grp_added": "👋 Бот добавлен в чат!\n\nИграть прямо здесь: /game\n"
+                     "Изменить ставку: /bet 1\nКошелёк, пополнение и профиль — в боте.",
+        "grp_open": "🎰 Открыть бота",
+        "ctop_btn": "🏆 Топ чатов", "ctop_title": "🏆 Топ чатов по обороту игроков из чата:",
+        "ctop_empty": "Пока нет чатов с игроками.",
+        "spin_text": "🎰 Бонус спин\n\nРаз в сутки бесплатная крутка!\n\n"
+                     "🍋🍋🍋 — {p1} $\n🍇🍇🍇 — {p2} $\n🅱️🅱️🅱️ (BAR) — {p3} $\n7️⃣7️⃣7️⃣ — {p4} $",
+        "spin_wait": "⏳ Следующий спин через {t}",
+        "spin_btn": "🎰 Крутить",
+        "spin_used": "Сегодня спин уже использован",
+        "spin_win": "🎉 Бонус спин: выпало {c}! +{p} $",
+        "spin_lose": "😔 Бонус спин: ничего не выпало. Приходите через сутки!",
+        "spin_err": "Не удалось крутить, попробуйте ещё раз",
         "dep_title": "📥 Пополнение\n\nВыберите сумму или напишите: пополнить 15\n"
                      "От {lo} до {hi} $. Оплата криптовалютой через @CryptoBot, "
                      "зачисление в долларах.",
@@ -309,6 +330,27 @@ TXT = {
         "k_bet": "Bet", "k_win": "Win", "k_give": "Deposit", "k_refund": "Refund",
         "one": "1 Throw", "two": "2 Throws", "three": "3 Throws",
         "k_deposit": "Deposit",
+        "k_spin": "Bonus spin",
+        "earn_text": "🤑 Earn from chats: 50% of the casino's profit!\n\n"
+                     "New users who have never opened the bot automatically become "
+                     "your referrals as soon as they join the chat.",
+        "earn_chats": "💬 Your chats (referrals from the chat):",
+        "earn_none": "You have no chats yet. Add the bot to a chat to start earning.",
+        "earn_add": "➕ Add the bot to a chat",
+        "earn_refs": "🤝 Referral program",
+        "grp_added": "👋 The bot has been added to the chat!\n\nPlay right here: /game\n"
+                     "Change stake: /bet 1\nWallet, deposits and profile are in the bot.",
+        "grp_open": "🎰 Open the bot",
+        "ctop_btn": "🏆 Top chats", "ctop_title": "🏆 Top chats by turnover of its players:",
+        "ctop_empty": "No chats with players yet.",
+        "spin_text": "🎰 Bonus spin\n\nOne free spin per day!\n\n"
+                     "🍋🍋🍋 — {p1} $\n🍇🍇🍇 — {p2} $\n🅱️🅱️🅱️ (BAR) — {p3} $\n7️⃣7️⃣7️⃣ — {p4} $",
+        "spin_wait": "⏳ Next spin in {t}",
+        "spin_btn": "🎰 Spin",
+        "spin_used": "Today's spin is already used",
+        "spin_win": "🎉 Bonus spin: {c}! +{p} $",
+        "spin_lose": "😔 Bonus spin: no luck. Come back tomorrow!",
+        "spin_err": "Could not spin, please try again",
         "dep_title": "📥 Deposit\n\nChoose an amount or write: deposit 15\n"
                      "From {lo} to {hi} $. Pay with crypto via @CryptoBot, "
                      "credited in dollars.",
@@ -480,6 +522,16 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS referrer BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_units BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_claimed BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS spin_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_chat BIGINT;
+CREATE TABLE IF NOT EXISTS chats(
+    chat_id BIGINT PRIMARY KEY,
+    title TEXT,
+    owner BIGINT NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    added TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chats_owner_idx ON chats(owner);
 CREATE INDEX IF NOT EXISTS users_referrer_idx ON users(referrer);
 CREATE TABLE IF NOT EXISTS tx(
     id BIGSERIAL PRIMARY KEY,
@@ -570,9 +622,9 @@ def ib(text, data):
 
 def main_kb(lang):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [ib(T(lang, "earn"), "soon")],
+        [ib(T(lang, "earn"), "m:earn")],
         [ib(T(lang, "vip"), "m:vip"), ib(T(lang, "profile"), "m:profile")],
-        [ib(T(lang, "bonus"), "soon"), ib(T(lang, "ref"), "m:ref")],
+        [ib(T(lang, "bonus"), "m:bonus"), ib(T(lang, "ref"), "m:ref")],
         [ib(T(lang, "checks"), "m:checks"), ib(T(lang, "top"), "m:top")],
     ])
 
@@ -1044,6 +1096,12 @@ async def screen_check_view(ev, uid, code):
 # ---------- команды и кнопки ----------
 @dp.message(Command("start"))
 async def cmd_start(m: Message, command: CommandObject):
+    if m.chat.type != "private":              # в чате — только ссылка на бота
+        u = await get_user(m.from_user.id)
+        return await m.answer(T(u["lang"], "grp_added"), reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(
+                text=T(u["lang"], "grp_open"),
+                url=f"https://t.me/{await bot_username()}?start=")]]))
     uid = m.from_user.id
     arg = (command.args or "").strip()
     ref = None
@@ -1119,7 +1177,7 @@ async def nav(c: CallbackQuery):
     screens = {"main": screen_main, "play": screen_games, "wallet": screen_wallet,
                "settings": screen_settings, "tx": screen_tx,
                "deposit": screen_deposit, "profile": screen_profile, "vip": screen_vip, "ref": screen_ref, "top": screen_top, "checks": screen_checks,
-               "pset": screen_name_settings}
+               "pset": screen_name_settings, "bonus": screen_bonus, "earn": screen_earn, "ctop": screen_chat_top}
     await screens[where](c, uid)
 
 
@@ -1567,14 +1625,180 @@ async def cmd_bet(m: Message, command: CommandObject):
     await apply_bet(m, command.args or "")
 
 
-@dp.message(F.text.regexp(r"(?i)^(ставка|stake|bet)(\s|$)"))
+@dp.message(F.chat.type == "private", F.text.regexp(r"(?i)^(ставка|stake|bet)(\s|$)"))
 async def text_bet(m: Message):
     await apply_bet(m, re.sub(r"(?i)^(ставка|stake|bet)\s*", "", m.text))
 
 
-@dp.message(F.text.regexp(r"^\d+([.,]\d{1,2})?$"))
+@dp.message(F.chat.type == "private", F.text.regexp(r"^\d+([.,]\d{1,2})?$"))
 async def bare_number(m: Message):
     await apply_bet(m, m.text)
+
+
+# ---------- заработок на чатах ----------
+GROUP_TYPES = ("group", "supergroup")
+JOINED = ("member", "administrator", "creator", "restricted")
+LEFT = ("left", "kicked")
+
+
+async def screen_earn(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    rows = await pool.fetch(
+        "SELECT c.chat_id, c.title, (SELECT count(*) FROM users WHERE ref_chat=c.chat_id) AS n "
+        "FROM chats c WHERE c.owner=$1 AND c.active ORDER BY c.added DESC LIMIT 20", uid)
+    text = T(lang, "earn_text") + "\n\n"
+    if rows:
+        text += T(lang, "earn_chats") + "\n" + "\n".join(
+            f"• {html.escape(r['title'] or str(r['chat_id']))} — {r['n']}" for r in rows)
+    else:
+        text += T(lang, "earn_none")
+    add_url = f"https://t.me/{await bot_username()}?startgroup=true&admin=invite_users"
+    await show(ev, text, InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=T(lang, "earn_add"), url=add_url)],
+        [ib(T(lang, "earn_refs"), "m:ref"), ib(T(lang, "ctop_btn"), "m:ctop")],
+        [ib(T(lang, "back"), "m:main")]]))
+
+
+async def screen_chat_top(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    rows = await pool.fetch(
+        "SELECT c.title, c.chat_id, count(u.id) AS n, coalesce(sum(u.turnover), 0) AS t "
+        "FROM chats c LEFT JOIN users u ON u.ref_chat = c.chat_id WHERE c.active "
+        "GROUP BY c.chat_id, c.title HAVING coalesce(sum(u.turnover), 0) > 0 "
+        "ORDER BY t DESC, n DESC LIMIT 10")
+    if rows:
+        lines = [f"{MEDALS[i]} {html.escape((r['title'] or str(r['chat_id']))[:30])} — "
+                 f"{fmt(r['t'])} $ · 👥 {r['n']}" for i, r in enumerate(rows)]
+        text = T(lang, "ctop_title") + "\n\n" + "\n".join(lines)
+    else:
+        text = T(lang, "ctop_empty")
+    await show(ev, text, InlineKeyboardMarkup(inline_keyboard=[
+        [ib(T(lang, "back"), "m:earn")]]))
+
+
+@dp.my_chat_member()
+async def bot_chat_status(ev: ChatMemberUpdated):
+    """Бота добавили в чат / убрали из чата."""
+    if ev.chat.type not in GROUP_TYPES:
+        return
+    new, old = ev.new_chat_member.status, ev.old_chat_member.status
+    if new in JOINED and not ev.from_user.is_bot:
+        owner = ev.from_user.id
+        u = await get_user(owner)
+        # владелец — тот, кто добавил; при повторном добавлении после удаления — новый
+        await pool.execute(
+            "INSERT INTO chats(chat_id, title, owner) VALUES($1,$2,$3) "
+            "ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title, active=TRUE, "
+            "owner = CASE WHEN chats.active THEN chats.owner ELSE EXCLUDED.owner END",
+            ev.chat.id, ev.chat.title, owner)
+        if old in LEFT:
+            try:
+                await bot.send_message(
+                    ev.chat.id, T(u["lang"], "grp_added"),
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                        text=T(u["lang"], "grp_open"),
+                        url=f"https://t.me/{await bot_username()}?start=")]]))
+            except Exception:
+                logging.exception("chat welcome failed")
+    elif new in LEFT:
+        await pool.execute("UPDATE chats SET active=FALSE WHERE chat_id=$1", ev.chat.id)
+
+
+async def chat_join(chat, user):
+    """Новый участник чата, которого нет в боте, становится рефералом владельца чата."""
+    if user.is_bot or chat.type not in GROUP_TYPES:
+        return
+    owner = await pool.fetchval("SELECT owner FROM chats WHERE chat_id=$1 AND active", chat.id)
+    if not owner or owner == user.id:
+        return
+    await pool.execute(
+        "INSERT INTO users(id, referrer, ref_chat, full_name) VALUES($1,$2,$3,$4) "
+        "ON CONFLICT DO NOTHING", user.id, owner, chat.id, user.full_name)
+
+
+@dp.chat_member()
+async def on_chat_member(ev: ChatMemberUpdated):
+    """Работает, если бот — админ чата."""
+    if ev.old_chat_member.status in LEFT and ev.new_chat_member.status in JOINED:
+        await chat_join(ev.chat, ev.new_chat_member.user)
+
+
+@dp.message(F.new_chat_members)
+async def on_new_members(m: Message):
+    """Служебное сообщение «вступил в чат» (приходит и без прав админа)."""
+    for user in m.new_chat_members:
+        await chat_join(m.chat, user)
+
+
+# ---------- бонус спин (раз в сутки) ----------
+SPIN_COOLDOWN = timedelta(hours=24)
+# значение 🎰 -> (название, приз в центах)
+SPIN_PRIZES = {43: ("🍋🍋🍋", 100), 22: ("🍇🍇🍇", 200), 1: ("🅱️🅱️🅱️ BAR", 500), 64: ("7️⃣7️⃣7️⃣", 1000)}
+
+
+def fmt_left(td) -> str:
+    mins = max(1, int(td.total_seconds() // 60) + 1)
+    h, m = divmod(mins, 60)
+    return f"{h} ч {m} мин" if h else f"{m} мин"
+
+
+async def screen_bonus(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    row = await pool.fetchrow(
+        "SELECT spin_at, now() AS now FROM users WHERE id=$1", uid)
+    text = T(lang, "spin_text", p1=fmt(SPIN_PRIZES[43][1]), p2=fmt(SPIN_PRIZES[22][1]),
+             p3=fmt(SPIN_PRIZES[1][1]), p4=fmt(SPIN_PRIZES[64][1]))
+    rows = []
+    left = row["spin_at"] and row["spin_at"] + SPIN_COOLDOWN - row["now"]
+    if left and left.total_seconds() > 0:
+        text += "\n\n" + T(lang, "spin_wait", t=fmt_left(left))
+    else:
+        rows.append([ib(T(lang, "spin_btn"), "spin")])
+    rows.append([ib(T(lang, "back"), "m:main")])
+    await show(ev, text, InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@dp.callback_query(F.data == "spin")
+async def spin(c: CallbackQuery):
+    uid = c.from_user.id
+    u = await get_user(uid)
+    lang = u["lang"]
+    if LOCKS[uid].locked():
+        return await c.answer(T(lang, "wait"))
+    async with LOCKS[uid]:
+        prev = await pool.fetchval("SELECT spin_at FROM users WHERE id=$1", uid)
+        # атомарно «занимаем» спин ДО броска: двойное нажатие невозможно
+        ok = await pool.fetchval(
+            "UPDATE users SET spin_at = now() WHERE id=$1 AND "
+            "(spin_at IS NULL OR spin_at <= now() - $2::interval) RETURNING 1",
+            uid, SPIN_COOLDOWN)
+        if not ok:
+            await c.answer(T(lang, "spin_used"), show_alert=True)
+            return await screen_bonus(c, uid)
+        await c.answer()
+        try:
+            msg = await bot.send_dice(c.message.chat.id, emoji="🎰")
+            value = msg.dice.value
+            await asyncio.sleep(3)                    # ждём анимацию
+        except Exception:
+            logging.exception("bonus spin failed")
+            await pool.execute("UPDATE users SET spin_at=$2 WHERE id=$1", uid, prev)
+            return await bot.send_message(c.message.chat.id, T(lang, "spin_err"))
+        prize = SPIN_PRIZES.get(value)
+        if prize:
+            name, cents = prize
+            await add_balance(uid, cents, "spin")
+            await pool.execute("UPDATE users SET bonus_total = bonus_total + $1 WHERE id=$2",
+                               cents, uid)
+            text = T(lang, "spin_win", c=name, p=fmt(cents))
+        else:
+            text = T(lang, "spin_lose")
+        if is_admin(uid):
+            text += f"\n🔧 value: {value}"
+        await bot.send_message(c.message.chat.id, text)
 
 
 # ---------- ставка на исход ----------
@@ -1768,12 +1992,12 @@ async def cb_deposit(c: CallbackQuery):
     await start_deposit(c, c.from_user.id, float(c.data[2:]))
 
 
-@dp.message(F.text.regexp(r"(?i)^(пополнить|deposit)$"))
+@dp.message(F.chat.type == "private", F.text.regexp(r"(?i)^(пополнить|deposit)$"))
 async def text_deposit_menu(m: Message):
     await screen_deposit(m, m.from_user.id)
 
 
-@dp.message(F.text.regexp(r"(?i)^(пополнить|deposit)\s+\d+([.,]\d{1,2})?$"))
+@dp.message(F.chat.type == "private", F.text.regexp(r"(?i)^(пополнить|deposit)\s+\d+([.,]\d{1,2})?$"))
 async def text_deposit(m: Message):
     await start_deposit(m, m.from_user.id, float(NUM.search(m.text).group(1).replace(",", ".")))
 
@@ -1892,7 +2116,8 @@ async def restore(m: Message):
     await m.answer("Восстановлено")
 
 
-@dp.message(F.entities.func(lambda es: any(e.type == "custom_emoji" for e in es)))
+@dp.message(F.chat.type == "private",
+            F.entities.func(lambda es: any(e.type == "custom_emoji" for e in es)))
 async def emoji_ids(m: Message):
     """Пришлите боту премиум-эмодзи — он ответит его ID (для <tg-emoji> и кнопок)."""
     await m.answer("\n".join(e.custom_emoji_id for e in m.entities
