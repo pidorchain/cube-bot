@@ -2247,6 +2247,24 @@ COMMANDS = {
 }
 
 
+async def keepalive_loop():
+    """Раз в 10 минут дёргаем свой публичный URL, чтобы Render (free) не усыплял сервис.
+    Запрос идёт через внешний адрес, поэтому считается входящим трафиком."""
+    if not BASE_URL:
+        return
+    await asyncio.sleep(60)
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as sess:
+        while True:
+            try:
+                async with sess.get(f"{BASE_URL}/") as r:
+                    logging.debug("keepalive %s", r.status)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logging.warning("keepalive failed: %s", e)
+            await asyncio.sleep(600)
+
+
 async def on_startup(app: web.Application):
     global pool, http
     pool = await asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=5,
@@ -2259,12 +2277,14 @@ async def on_startup(app: web.Application):
                           allowed_updates=dp.resolve_used_update_types())
     logging.info("Webhook set: %s%s", BASE_URL, WEBHOOK_PATH)
     app["backup_task"] = asyncio.create_task(backup_loop())
+    app["keepalive_task"] = asyncio.create_task(keepalive_loop())
     if CP_TOKEN:
         app["cp_task"] = asyncio.create_task(cp_poll_loop())
 
 
 async def on_shutdown(app: web.Application):
     app["backup_task"].cancel()
+    app["keepalive_task"].cancel()
     if "cp_task" in app:
         app["cp_task"].cancel()
     await http.close()
