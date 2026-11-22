@@ -532,15 +532,15 @@ async def try_take(uid, cents) -> bool:
     async with pool.acquire() as conn, conn.transaction():
         r = await conn.execute(
             "UPDATE users SET balance = balance - $1, turnover = turnover + $1, "
-            "rb_units = rb_units + $1 * $3 WHERE id=$2 AND balance >= $1",
+            "rb_units = rb_units + $1::bigint * $3::bigint WHERE id=$2 AND balance >= $1",
             cents, uid, RB_UNITS_PER_CENT)
         if r != "UPDATE 1":
             return False        # атомарно: двойное списание невозможно
         await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'bet',$2)",
                            uid, -cents)
         await conn.execute(            # реферер (если есть) получает долю от оборота
-            "UPDATE users SET ref_units = ref_units + $1 * $3 "
-            "WHERE id = (SELECT referrer FROM users WHERE id=$2)",
+            "UPDATE users SET ref_units = ref_units + $1::bigint * $3::bigint "
+            "WHERE id = (SELECT referrer FROM users WHERE id=$2::bigint)",
             cents, uid, REF_UNITS_PER_CENT)
         return True
 
@@ -1598,7 +1598,12 @@ async def place_bet(c: CallbackQuery):
         u = await get_user(uid)
         lang = u["lang"]
         stake = u["bet"] * n                        # n бросков = n ставок
-        if not await try_take(uid, stake):          # списываем ДО броска
+        try:
+            taken = await try_take(uid, stake)      # списываем ДО броска
+        except Exception:
+            logging.exception("try_take failed")
+            return await c.answer(T(lang, "err"), show_alert=True)
+        if not taken:
             return await c.answer(T(lang, "no_funds"), show_alert=True)
         await c.answer()
         try:
