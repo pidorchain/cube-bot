@@ -26,7 +26,8 @@ from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, Update, Bu
                            InlineQuery, InlineQueryResultArticle, InputTextMessageContent,
                            InlineQueryResultsButton,
                            InlineKeyboardMarkup, InlineKeyboardButton,
-                           ReplyKeyboardMarkup, KeyboardButton)
+                           ReplyKeyboardMarkup, KeyboardButton,
+                           LabeledPrice, PreCheckoutQuery)
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 try:
     from aiogram.types import CopyTextButton
@@ -76,6 +77,10 @@ SUB_URL = os.environ.get("SUB_URL", "").strip() or (
     if isinstance(REQUIRED_CHANNEL, str) and REQUIRED_CHANNEL.startswith("@") else "")
 MIN_DEP, MAX_DEP = 1, 1000          # пополнение в долларах
 DEP_AMOUNTS = (1, 5, 10, 25, 50)
+# Пополнение Telegram Stars (XTR): курс 10 ⭐ = 50 $ -> 1 ⭐ = 500 центов. Меняется переменной STAR_C.
+STAR_C = int(os.environ.get("STAR_C", "500"))
+STAR_PACKS = (1, 2, 5, 10, 20)
+STAR_MAX = max(1, MAX_DEP * 100 // STAR_C)         # потолок за один счёт (в звёздах)
 
 # Рейкбек: оценочная прибыль казино = 5% оборота, игроку возвращается 15% от неё
 # (как в видео: оборот 11.59 $ -> доступно 0.09 $). Копится в 1/10000 цента.
@@ -264,6 +269,12 @@ TXT = {
         "dep_wait": "Оплата ещё не поступила", "dep_done": "Этот счёт уже зачислен",
         "dep_range": "Сумма от {lo} до {hi} $",
         "dep_err": "Не удалось создать счёт, попробуйте позже",
+        "dep_stars_btn": "⭐ Telegram Stars",
+        "stars_title": "⭐ Пополнение звёздами\n\nКурс: 1 ⭐ = {r} $ (10 ⭐ = {r10} $).\n"
+                         "Выберите пакет или напишите: звезды 3 (от 1 до {mx} ⭐).",
+        "stars_inv_title": "Пополнение баланса",
+        "stars_inv_desc": "Зачисление {a} $ на игровой баланс",
+        "stars_range": "Количество звёзд от 1 до {mx}",
     },
     "en": {
         "welcome": "👋 Welcome! Controls are at the bottom.",
@@ -428,6 +439,12 @@ TXT = {
         "dep_wait": "Payment not received yet", "dep_done": "This invoice is already credited",
         "dep_range": "Amount from {lo} to {hi} $",
         "dep_err": "Could not create an invoice, try again later",
+        "dep_stars_btn": "⭐ Telegram Stars",
+        "stars_title": "⭐ Deposit with Stars\n\nRate: 1 ⭐ = {r} $ (10 ⭐ = {r10} $).\n"
+                         "Choose a pack or write: stars 3 (from 1 to {mx} ⭐).",
+        "stars_inv_title": "Balance top-up",
+        "stars_inv_desc": "{a} $ credited to your game balance",
+        "stars_range": "Stars amount from 1 to {mx}",
     },
 }
 
@@ -644,6 +661,13 @@ CREATE TABLE IF NOT EXISTS check_claims(
     user_id BIGINT NOT NULL,
     created TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (code, user_id)
+);
+CREATE TABLE IF NOT EXISTS star_payments(
+    charge_id TEXT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    stars INT NOT NULL,
+    amount BIGINT NOT NULL,
+    created TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS invoices(
     invoice_id BIGINT PRIMARY KEY,
@@ -1269,7 +1293,7 @@ async def nav(c: CallbackQuery):
     ADMIN_STATE.pop(uid, None)
     screens = {"main": screen_main, "play": screen_games, "wallet": screen_wallet,
                "settings": screen_settings, "tx": screen_tx,
-               "deposit": screen_deposit, "profile": screen_profile, "vip": screen_vip, "ref": screen_ref, "top": screen_top, "checks": screen_checks,
+               "deposit": screen_deposit, "stars": screen_stars, "profile": screen_profile, "vip": screen_vip, "ref": screen_ref, "top": screen_top, "checks": screen_checks,
                "pset": screen_name_settings, "bonus": screen_bonus, "earn": screen_earn, "ctop": screen_chat_top}
     await screens[where](c, uid)
 
@@ -2048,6 +2072,8 @@ def gate_kb(lang):
 class SubGate(BaseMiddleware):
     async def __call__(self, handler, event, data):
         user = event.from_user
+        if isinstance(event, Message) and event.successful_payment:
+            return await handler(event, data)         # оплата не должна теряться из-за подписки
         if not REQUIRED_CHANNEL or user is None or user.is_bot or is_admin(user.id):
             return await handler(event, data)
         if isinstance(event, CallbackQuery):
@@ -2423,12 +2449,104 @@ async def alert(ev, text):
 async def screen_deposit(ev, uid):
     u = await get_user(uid)
     lang = u["lang"]
-    if not CP_TOKEN:
-        return await alert(ev, T(lang, "soon"))
+    if not CP_TOKEN:                       # крипто не настроено — сразу звёзды
+        return await screen_stars(ev, uid)
     btns = [ib(f"{a} $", f"d:{a}") for a in DEP_AMOUNTS]
     kb = InlineKeyboardMarkup(inline_keyboard=[btns[:3], btns[3:],
+                                               [ib(T(lang, "dep_stars_btn"), "m:stars")],
                                                [ib(T(lang, "back"), "m:wallet")]])
     await show(ev, T(lang, "dep_title", lo=MIN_DEP, hi=MAX_DEP), kb)
+
+
+# ---------- пополнение Telegram Stars (XTR) ----------
+def stars_usd(stars: int) -> str:
+    return fmt(stars * STAR_C)
+
+
+async def screen_stars(ev, uid):
+    u = await get_user(uid)
+    lang = u["lang"]
+    btns = [ib(f"{n} ⭐ → {stars_usd(n)} $", f"ds:{n}") for n in STAR_PACKS if n <= STAR_MAX]
+    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows.append([ib(T(lang, "back"), "m:deposit" if CP_TOKEN else "m:wallet")])
+    await show(ev, T(lang, "stars_title", r=stars_usd(1), r10=stars_usd(10), mx=STAR_MAX),
+               InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+async def send_stars_invoice(ev, uid, stars: int):
+    u = await get_user(uid)
+    lang = u["lang"]
+    if not 1 <= stars <= STAR_MAX:
+        return await alert(ev, T(lang, "stars_range", mx=STAR_MAX))
+    chat_id = ev.message.chat.id if isinstance(ev, CallbackQuery) else ev.chat.id
+    try:
+        await bot.send_invoice(
+            chat_id, title=T(lang, "stars_inv_title"),
+            description=T(lang, "stars_inv_desc", a=stars_usd(stars)),
+            payload=f"stars:{uid}:{stars}", provider_token="", currency="XTR",
+            prices=[LabeledPrice(label=f"{stars_usd(stars)} $", amount=stars)])
+    except Exception:
+        logging.exception("send_invoice failed")
+        return await alert(ev, T(lang, "dep_err"))
+    if isinstance(ev, CallbackQuery):
+        await ev.answer()
+
+
+async def credit_stars(uid, stars, charge_id) -> int | None:
+    """Зачисляет оплату звёздами. Идемпотентно по charge_id. None — уже зачислено."""
+    cents = stars * STAR_C
+    async with pool.acquire() as conn, conn.transaction():
+        ins = await conn.execute(
+            "INSERT INTO star_payments(charge_id, user_id, stars, amount) VALUES($1,$2,$3,$4) "
+            "ON CONFLICT DO NOTHING", charge_id, uid, stars, cents)
+        if ins != "INSERT 0 1":
+            return None
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", cents, uid)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'deposit',$2)",
+                           uid, cents)
+    return cents
+
+
+def parse_stars_payload(payload: str):
+    mt = re.fullmatch(r"stars:(\d+):(\d+)", payload or "")
+    return (int(mt.group(1)), int(mt.group(2))) if mt else None
+
+
+@dp.callback_query(F.data.startswith("ds:"))
+async def cb_stars(c: CallbackQuery):
+    try:
+        n = int(c.data[3:])
+    except ValueError:
+        return await c.answer()
+    await send_stars_invoice(c, c.from_user.id, n)
+
+
+@dp.message(F.chat.type == "private",
+            F.text.regexp(r"(?i)^(звезды|звёзды|stars)\s+\d+$"))
+async def text_stars(m: Message):
+    await send_stars_invoice(m, m.from_user.id, int(re.search(r"\d+", m.text).group()))
+
+
+@dp.pre_checkout_query()
+async def pre_checkout(q: PreCheckoutQuery):
+    p = parse_stars_payload(q.invoice_payload)
+    ok = (q.currency == "XTR" and p is not None and p[0] == q.from_user.id
+          and 1 <= q.total_amount <= STAR_MAX and p[1] == q.total_amount)
+    await q.answer(ok=ok, error_message=None if ok else "Invalid payment")
+
+
+@dp.message(F.successful_payment)
+async def on_stars_paid(m: Message):
+    sp = m.successful_payment
+    p = parse_stars_payload(sp.invoice_payload)
+    if sp.currency != "XTR" or p is None or p[0] != m.from_user.id:
+        return logging.warning("unexpected payment: %s", sp)
+    uid = m.from_user.id
+    cents = await credit_stars(uid, sp.total_amount, sp.telegram_payment_charge_id)
+    if cents is None:
+        return
+    u = await get_user(uid)
+    await m.answer(T(u["lang"], "dep_ok", a=fmt(cents), bal=fmt(u["balance"])))
 
 
 async def start_deposit(ev, uid, usd: float):
