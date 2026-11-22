@@ -17,12 +17,12 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode, quote
 import aiohttp
 import asyncpg
 from aiohttp import web
-from aiogram import Bot, Dispatcher, F
+from aiogram import Bot, Dispatcher, F, BaseMiddleware
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandObject
-from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, BufferedInputFile, BotCommand,
+from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, Update, BufferedInputFile, BotCommand,
                            InlineQuery, InlineQueryResultArticle, InputTextMessageContent,
                            InlineQueryResultsButton,
                            InlineKeyboardMarkup, InlineKeyboardButton,
@@ -63,6 +63,14 @@ LIVE_CHANNEL = os.environ.get("LIVE_CHANNEL", "").strip()
 if LIVE_CHANNEL.lstrip("-").isdigit():
     LIVE_CHANNEL = int(LIVE_CHANNEL)
 LIVE_URL = os.environ.get("LIVE_URL", "").strip()
+# Обязательная подписка: REQUIRED_CHANNEL — @username или -100..., бот должен быть админом канала.
+# SUB_URL — ссылка для кнопки «Подписаться» (для @username подставится сама).
+REQUIRED_CHANNEL = os.environ.get("REQUIRED_CHANNEL", "").strip()
+if REQUIRED_CHANNEL.lstrip("-").isdigit():
+    REQUIRED_CHANNEL = int(REQUIRED_CHANNEL)
+SUB_URL = os.environ.get("SUB_URL", "").strip() or (
+    f"https://t.me/{REQUIRED_CHANNEL[1:]}"
+    if isinstance(REQUIRED_CHANNEL, str) and REQUIRED_CHANNEL.startswith("@") else "")
 MIN_DEP, MAX_DEP = 1, 1000          # пополнение в долларах
 DEP_AMOUNTS = (1, 5, 10, 25, 50)
 
@@ -204,6 +212,10 @@ TXT = {
         "vb_none": "Пока нечего забирать — играйте!",
         "vb_got": "✅ Получено {a} $",
         "live_btn": "📡 Прямой эфир ставок",
+        "sub_text": "Чтобы пользоваться ботом, подпишитесь на наш официальный канал, "
+                    "затем нажмите «Я подписался».",
+        "sub_btn": "📢 Подписаться", "sub_check": "✅ Я подписался",
+        "sub_no": "Подписка не найдена. Подпишитесь на канал и нажмите кнопку ещё раз.",
         "k_spin": "Бонус спин",
         "earn_text": "🤑 Зарабатывай на чатах 50% с прибыли казино!\n\n"
                      "Новые пользователи, которые не заходили в бота, автоматически "
@@ -353,6 +365,10 @@ TXT = {
         "vb_none": "Nothing to claim yet — keep playing!",
         "vb_got": "✅ Received {a} $",
         "live_btn": "📡 Live bets",
+        "sub_text": "To use the bot, subscribe to our official channel, "
+                    "then tap \"I subscribed\".",
+        "sub_btn": "📢 Subscribe", "sub_check": "✅ I subscribed",
+        "sub_no": "Subscription not found. Subscribe to the channel and tap the button again.",
         "k_spin": "Bonus spin",
         "earn_text": "🤑 Earn from chats: 50% of the casino's profit!\n\n"
                      "New users who have never opened the bot automatically become "
@@ -1753,6 +1769,97 @@ async def text_bet(m: Message):
 @dp.message(F.chat.type == "private", F.text.regexp(r"^\d+([.,]\d{1,2})?$"))
 async def bare_number(m: Message):
     await apply_bet(m, m.text)
+
+
+# ---------- обязательная подписка на официальный канал ----------
+SUB_OK: dict = {}              # uid -> до какого времени подписка считается проверенной
+PENDING_START: dict = {}       # uid -> /start с реф. ссылкой, пришедший до подписки
+
+
+async def is_subscribed(uid: int) -> bool:
+    if time.time() < SUB_OK.get(uid, 0):
+        return True
+    try:
+        mem = await bot.get_chat_member(REQUIRED_CHANNEL, uid)
+    except Exception as e:
+        # неверный канал / бот не админ: не блокируем всех, но пишем в лог
+        logging.warning("sub check failed (бот админ канала? REQUIRED_CHANNEL верный?): %s", e)
+        return True
+    ok = mem.status in ("member", "administrator", "creator") or (
+        mem.status == "restricted" and getattr(mem, "is_member", False))
+    if ok:
+        SUB_OK[uid] = time.time() + 600
+    return ok
+
+
+async def gate_lang(user) -> str:
+    lang = await pool.fetchval("SELECT lang FROM users WHERE id=$1", user.id)
+    if lang:
+        return lang
+    return "ru" if (user.language_code or "ru")[:2] in ("ru", "uk", "be", "kk") else "en"
+
+
+def gate_kb(lang):
+    rows = []
+    if SUB_URL:
+        rows.append([InlineKeyboardButton(text=T(lang, "sub_btn"), url=SUB_URL)])
+    rows.append([ib(T(lang, "sub_check"), "subcheck")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+class SubGate(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        user = event.from_user
+        if not REQUIRED_CHANNEL or user is None or user.is_bot or is_admin(user.id):
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            if event.data == "subcheck":
+                return await handler(event, data)
+            chat = event.message.chat if event.message else None
+        else:
+            chat = event.chat
+            if chat.type != "private":                # в чатах молча не мешаем
+                return await handler(event, data)
+        if await is_subscribed(user.id):
+            return await handler(event, data)
+        lang = await gate_lang(user)
+        if isinstance(event, CallbackQuery):
+            await event.answer(T(lang, "sub_no"), show_alert=True)
+            if chat and chat.type == "private":
+                await event.message.answer(T(lang, "sub_text"), reply_markup=gate_kb(lang))
+            return
+        if (event.text or "").startswith("/start") and len(PENDING_START) < 5000:
+            PENDING_START[user.id] = event        # запомним реф. ссылку / чек
+        await event.answer(T(lang, "sub_text"), reply_markup=gate_kb(lang))
+
+
+dp.message.outer_middleware(SubGate())
+dp.callback_query.outer_middleware(SubGate())
+
+
+@dp.callback_query(F.data == "subcheck")
+async def sub_check(c: CallbackQuery):
+    user = c.from_user
+    lang = await gate_lang(user)
+    if REQUIRED_CHANNEL and not is_admin(user.id):
+        SUB_OK.pop(user.id, None)                     # проверяем заново
+        if not await is_subscribed(user.id):
+            return await c.answer(T(lang, "sub_no"), show_alert=True)
+    await c.answer()
+    try:
+        await c.message.delete()
+    except Exception:
+        pass
+    pending = PENDING_START.pop(user.id, None)
+    if pending:                                       # вернёмся к /start с реф. ссылкой
+        try:
+            return await dp.feed_update(bot, Update(update_id=0, message=pending))
+        except Exception:
+            logging.exception("pending start replay failed")
+    u = await get_user(user.id)
+    await pool.execute("UPDATE users SET full_name=$1 WHERE id=$2", user.full_name, user.id)
+    await c.message.answer(T(u["lang"], "welcome"), reply_markup=reply_kb(u["lang"]))
+    await screen_main(c.message, user.id)
 
 
 # ---------- заработок на чатах ----------
