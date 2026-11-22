@@ -20,6 +20,7 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandObject
 from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, BufferedInputFile, BotCommand,
                            InlineQuery, InlineQueryResultArticle, InputTextMessageContent,
@@ -56,6 +57,12 @@ CP_SECRET = (os.environ.get("CRYPTO_WEBHOOK_SECRET")
              or hashlib.sha256((TOKEN + ":cryptopay").encode()).hexdigest()[:32])
 # Ссылка на канал для главного меню (необязательно)
 ALERTS_URL = os.environ.get("ALERTS_URL", "")
+# Канал «Прямой эфир ставок»: LIVE_CHANNEL — @username или -100..., бот должен быть админом канала.
+# LIVE_URL — публичная ссылка на канал для кнопки в меню (необязательно).
+LIVE_CHANNEL = os.environ.get("LIVE_CHANNEL", "").strip()
+if LIVE_CHANNEL.lstrip("-").isdigit():
+    LIVE_CHANNEL = int(LIVE_CHANNEL)
+LIVE_URL = os.environ.get("LIVE_URL", "").strip()
 MIN_DEP, MAX_DEP = 1, 1000          # пополнение в долларах
 DEP_AMOUNTS = (1, 5, 10, 25, 50)
 
@@ -196,6 +203,7 @@ TXT = {
         "vb_wait": "⏳ Следующая выдача через {t}",
         "vb_none": "Пока нечего забирать — играйте!",
         "vb_got": "✅ Получено {a} $",
+        "live_btn": "📡 Прямой эфир ставок",
         "k_spin": "Бонус спин",
         "earn_text": "🤑 Зарабатывай на чатах 50% с прибыли казино!\n\n"
                      "Новые пользователи, которые не заходили в бота, автоматически "
@@ -344,6 +352,7 @@ TXT = {
         "vb_wait": "⏳ Next payout in {t}",
         "vb_none": "Nothing to claim yet — keep playing!",
         "vb_got": "✅ Received {a} $",
+        "live_btn": "📡 Live bets",
         "k_spin": "Bonus spin",
         "earn_text": "🤑 Earn from chats: 50% of the casino's profit!\n\n"
                      "New users who have never opened the bot automatically become "
@@ -641,12 +650,15 @@ def ib(text, data):
 
 
 def main_kb(lang):
-    return InlineKeyboardMarkup(inline_keyboard=[
+    rows = [
         [ib(T(lang, "earn"), "m:earn")],
         [ib(T(lang, "vip"), "m:vip"), ib(T(lang, "profile"), "m:profile")],
         [ib(T(lang, "bonus"), "m:bonus"), ib(T(lang, "ref"), "m:ref")],
         [ib(T(lang, "checks"), "m:checks"), ib(T(lang, "top"), "m:top")],
-    ])
+    ]
+    if LIVE_URL:
+        rows.append([InlineKeyboardButton(text=T(lang, "live_btn"), url=LIVE_URL)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def games_kb(lang):
@@ -1909,6 +1921,58 @@ async def spin(c: CallbackQuery):
         await bot.send_message(c.message.chat.id, text)
 
 
+# ---------- прямой эфир ставок (канал) ----------
+live_queue: asyncio.Queue = asyncio.Queue(maxsize=50)
+
+
+def live_push(text: str):
+    """Кладём пост в очередь; если эфир забит — выкидываем самый старый."""
+    if not LIVE_CHANNEL:
+        return
+    try:
+        live_queue.put_nowait(text)
+    except asyncio.QueueFull:
+        try:
+            live_queue.get_nowait()
+            live_queue.put_nowait(text)
+        except Exception:
+            pass
+
+
+async def live_post(uid, gkey, name, stake, won, prize=0, x=None):
+    """Формируем пост о завершённой ставке. Никогда не должен ломать игру."""
+    if not LIVE_CHANNEL:
+        return
+    try:
+        r = await pool.fetchrow(
+            "SELECT name_mode, nick, full_name FROM users WHERE id=$1", uid)
+        who = html.escape(public_name(r, "ru"))
+        head = f"{GAMES[gkey]['emoji']} <b>{html.escape(name)}</b>\n👤 {who}\n"
+        if won:
+            body = f"💵 Ставка: {fmt(stake)} $ → ✅ <b>+{fmt(prize)} $</b> (x{x:g})"
+        else:
+            body = f"💵 Ставка: {fmt(stake)} $ → ❌ проигрыш"
+        live_push(head + body)
+    except Exception:
+        logging.exception("live_post failed")
+
+
+async def live_loop():
+    """Шлём в канал не чаще раза в 3 с (лимиты Telegram)."""
+    while True:
+        text = await live_queue.get()
+        try:
+            await bot.send_message(LIVE_CHANNEL, text, disable_notification=True)
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(e.retry_after + 1)
+            live_push(text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logging.warning("live channel send failed: %s", e)
+        await asyncio.sleep(3)
+
+
 # ---------- ставка на исход ----------
 @dp.callback_query(F.data.startswith("o:"))
 async def place_bet(c: CallbackQuery):
@@ -1951,10 +2015,13 @@ async def place_bet(c: CallbackQuery):
             await add_balance(uid, stake, "refund")  # сбой Telegram: возврат ставки
             return await bot.send_message(c.message.chat.id, T(lang, "err"))
 
+        won, prize, x = False, 0, None
         if pred(values):
-            gross = round(stake * mult(gkey, n, int(idx)))
+            x = mult(gkey, n, int(idx))
+            gross = round(stake * x)
             fee = round(gross * COMMISSION)
             prize = gross - fee
+            won = True
             await add_balance(uid, prize, "win")
             text = T(lang, "win", o=name, p=fmt(prize), f=fmt(fee),
                      pc=f"{COMMISSION * 100:g}")
@@ -1962,6 +2029,7 @@ async def place_bet(c: CallbackQuery):
             text = T(lang, "lose", o=name, b=fmt(stake))
         if is_admin(uid):
             text += f"\n🔧 value: {values}"
+        await live_post(uid, gkey, name, stake, won, prize, x)
         u = await get_user(uid)
         await bot.send_message(
             c.message.chat.id,
@@ -2278,6 +2346,7 @@ async def on_startup(app: web.Application):
     logging.info("Webhook set: %s%s", BASE_URL, WEBHOOK_PATH)
     app["backup_task"] = asyncio.create_task(backup_loop())
     app["keepalive_task"] = asyncio.create_task(keepalive_loop())
+    app["live_task"] = asyncio.create_task(live_loop())
     if CP_TOKEN:
         app["cp_task"] = asyncio.create_task(cp_poll_loop())
 
@@ -2285,6 +2354,7 @@ async def on_startup(app: web.Application):
 async def on_shutdown(app: web.Application):
     app["backup_task"].cancel()
     app["keepalive_task"].cancel()
+    app["live_task"].cancel()
     if "cp_task" in app:
         app["cp_task"].cancel()
     await http.close()
