@@ -77,10 +77,10 @@ SUB_URL = os.environ.get("SUB_URL", "").strip() or (
     if isinstance(REQUIRED_CHANNEL, str) and REQUIRED_CHANNEL.startswith("@") else "")
 MIN_DEP, MAX_DEP = 1, 1000          # пополнение в долларах
 DEP_AMOUNTS = (1, 5, 10, 25, 50)
-# Пополнение Telegram Stars (XTR): курс 10 ⭐ = 50 $ -> 1 ⭐ = 500 центов. Меняется переменной STAR_C.
-STAR_C = int(os.environ.get("STAR_C", "500"))
-STAR_PACKS = (1, 2, 5, 10, 20)
-STAR_MAX = max(1, MAX_DEP * 100 // STAR_C)         # потолок за один счёт (в звёздах)
+# Пополнение Telegram Stars (XTR): курс 50 ⭐ = 1 $ -> 1 ⭐ = 2 цента. Меняется переменной STAR_C.
+STAR_C = int(os.environ.get("STAR_C", "2"))
+STAR_PACKS = (50, 100, 250, 500, 1250)
+STAR_MAX = min(10000, max(1, MAX_DEP * 100 // STAR_C))   # потолок за один счёт (в звёздах)
 
 # Рейкбек: оценочная прибыль казино = 5% оборота, игроку возвращается 15% от неё
 # (как в видео: оборот 11.59 $ -> доступно 0.09 $). Копится в 1/10000 цента.
@@ -270,8 +270,8 @@ TXT = {
         "dep_range": "Сумма от {lo} до {hi} $",
         "dep_err": "Не удалось создать счёт, попробуйте позже",
         "dep_stars_btn": "⭐ Telegram Stars",
-        "stars_title": "⭐ Пополнение звёздами\n\nКурс: 1 ⭐ = {r} $ (10 ⭐ = {r10} $).\n"
-                         "Выберите пакет или напишите: звезды 3 (от 1 до {mx} ⭐).",
+        "stars_title": "⭐ Пополнение звёздами\n\nКурс: {p} ⭐ = 1 $.\n"
+                         "Выберите пакет или напишите: звезды 300 (от 1 до {mx} ⭐).",
         "stars_inv_title": "Пополнение баланса",
         "stars_inv_desc": "Зачисление {a} $ на игровой баланс",
         "stars_range": "Количество звёзд от 1 до {mx}",
@@ -440,8 +440,8 @@ TXT = {
         "dep_range": "Amount from {lo} to {hi} $",
         "dep_err": "Could not create an invoice, try again later",
         "dep_stars_btn": "⭐ Telegram Stars",
-        "stars_title": "⭐ Deposit with Stars\n\nRate: 1 ⭐ = {r} $ (10 ⭐ = {r10} $).\n"
-                         "Choose a pack or write: stars 3 (from 1 to {mx} ⭐).",
+        "stars_title": "⭐ Deposit with Stars\n\nRate: {p} ⭐ = 1 $.\n"
+                         "Choose a pack or write: stars 300 (from 1 to {mx} ⭐).",
         "stars_inv_title": "Balance top-up",
         "stars_inv_desc": "{a} $ credited to your game balance",
         "stars_range": "Stars amount from 1 to {mx}",
@@ -2469,7 +2469,7 @@ async def screen_stars(ev, uid):
     btns = [ib(f"{n} ⭐ → {stars_usd(n)} $", f"ds:{n}") for n in STAR_PACKS if n <= STAR_MAX]
     rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.append([ib(T(lang, "back"), "m:deposit" if CP_TOKEN else "m:wallet")])
-    await show(ev, T(lang, "stars_title", r=stars_usd(1), r10=stars_usd(10), mx=STAR_MAX),
+    await show(ev, T(lang, "stars_title", p=f"{100 / STAR_C:g}", mx=STAR_MAX),
                InlineKeyboardMarkup(inline_keyboard=rows))
 
 
