@@ -189,6 +189,13 @@ TXT = {
         "k_bet": "Ставка", "k_win": "Выигрыш", "k_give": "Пополнение", "k_refund": "Возврат",
         "one": "1 Бросок", "two": "2 Броска", "three": "3 Броска",
         "k_deposit": "Пополнение",
+        "k_reload": "Релоад", "k_weekly": "Еженедельный бонус", "k_monthly": "Ежемесячный бонус",
+        "vb_text": "🎁 {title} — {pct}% от оценочной прибыли казино с вашего оборота, "
+                   "выдаётся раз в {days} дн.\n\n📊 Оборот с прошлой выдачи: {turn} $\n"
+                   "💵 Доступно: {a} $",
+        "vb_wait": "⏳ Следующая выдача через {t}",
+        "vb_none": "Пока нечего забирать — играйте!",
+        "vb_got": "✅ Получено {a} $",
         "k_spin": "Бонус спин",
         "earn_text": "🤑 Зарабатывай на чатах 50% с прибыли казино!\n\n"
                      "Новые пользователи, которые не заходили в бота, автоматически "
@@ -330,6 +337,13 @@ TXT = {
         "k_bet": "Bet", "k_win": "Win", "k_give": "Deposit", "k_refund": "Refund",
         "one": "1 Throw", "two": "2 Throws", "three": "3 Throws",
         "k_deposit": "Deposit",
+        "k_reload": "Reload", "k_weekly": "Weekly bonus", "k_monthly": "Monthly bonus",
+        "vb_text": "🎁 {title} — {pct}% of the casino's estimated profit from your turnover, "
+                   "paid once every {days} days.\n\n📊 Turnover since last payout: {turn} $\n"
+                   "💵 Available: {a} $",
+        "vb_wait": "⏳ Next payout in {t}",
+        "vb_none": "Nothing to claim yet — keep playing!",
+        "vb_got": "✅ Received {a} $",
         "k_spin": "Bonus spin",
         "earn_text": "🤑 Earn from chats: 50% of the casino's profit!\n\n"
                      "New users who have never opened the bot automatically become "
@@ -524,6 +538,12 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_claimed BIGINT NOT NULL DEFAULT 0
 ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS spin_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_chat BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS rl_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS rl_turn BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS wk_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS wk_turn BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mo_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mo_turn BIGINT NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS chats(
     chat_id BIGINT PRIMARY KEY,
     title TEXT,
@@ -1520,6 +1540,94 @@ async def vip_more(c: CallbackQuery):
         inline_keyboard=[[ib(T(u["lang"], "back"), "vip:0")]]))
 
 
+# ---------- релоад / еженедельный / ежемесячный ----------
+# вид -> (колонка, % от оценочной прибыли казино); прибыль = EDGE_EST от оборота
+VB = {"reload": ("rl", 10), "weekly": ("wk", 7), "monthly": ("mo", 3)}
+VB_DAYS = {"weekly": 7, "monthly": 30}          # у релоада срок зависит от ранга
+EDGE_PCT = round(EDGE_EST * 100)                # 5
+
+
+def left_str(td, lang) -> str:
+    mins = max(1, int(td.total_seconds() // 60) + 1)
+    d, rem = divmod(mins, 1440)
+    h, m = divmod(rem, 60)
+    u = ("д", "ч", "мин") if lang == "ru" else ("d", "h", "min")
+    if d:
+        return f"{d} {u[0]} {h} {u[1]}"
+    return f"{h} {u[1]} {m} {u[2]}" if h else f"{m} {u[2]}"
+
+
+async def vb_row(conn, uid, kind, lock=False):
+    c = VB[kind][0]
+    return await conn.fetchrow(
+        f"SELECT turnover, {c}_at AS t_at, {c}_turn AS t_turn, now() AS t_now "
+        f"FROM users WHERE id=$1" + (" FOR UPDATE" if lock else ""), uid)
+
+
+def vb_calc(kind, row):
+    """-> (доступно центов, оборот с прошлой выдачи, сколько ждать | None, срок в днях)."""
+    days = RANKS[rank_of(row["turnover"])]["reload"] if kind == "reload" else VB_DAYS[kind]
+    # до первой выдачи считаем оборот с момента открытия бонуса рангом
+    base = row["t_turn"] if row["t_at"] is not None else RANKS[UNLOCK[kind]]["need"]
+    delta = max(0, row["turnover"] - base)
+    avail = delta * EDGE_PCT * VB[kind][1] // 10000
+    wait = None
+    if row["t_at"] is not None:
+        left = row["t_at"] + timedelta(days=days) - row["t_now"]
+        if left.total_seconds() > 0:
+            wait = left
+    return avail, delta, wait, days
+
+
+async def screen_vbonus(ev, uid, kind):
+    u = await get_user(uid)
+    lang = u["lang"]
+    need = UNLOCK[kind]
+    if rank_of(u["turnover"]) < need:
+        return await alert(ev, T(lang, "locked", rank=RANKS[need][lang]))
+    avail, delta, wait, days = vb_calc(kind, await vb_row(pool, uid, kind))
+    text = T(lang, "vb_text", title=T(lang, kind + "_btn"), pct=VB[kind][1], days=days,
+             turn=fmt(delta), a=fmt(avail))
+    rows = []
+    if wait:
+        text += "\n\n" + T(lang, "vb_wait", t=left_str(wait, lang))
+    elif avail > 0:
+        rows.append([ib(T(lang, "rb_claim", a=fmt(avail)), f"vbc:{kind}")])
+    else:
+        text += "\n\n" + T(lang, "vb_none")
+    rows.append([ib(T(lang, "back"), "vip:0")])
+    await show(ev, text, InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@dp.callback_query(F.data.startswith("vbc:"))
+async def vb_claim(c: CallbackQuery):
+    uid = c.from_user.id
+    kind = c.data[4:]
+    if kind not in VB:
+        return await c.answer()
+    u = await get_user(uid)
+    lang = u["lang"]
+    need = UNLOCK[kind]
+    col = VB[kind][0]
+    got = 0
+    async with pool.acquire() as conn, conn.transaction():
+        row = await vb_row(conn, uid, kind, lock=True)      # блокировка: двойной клик не страшен
+        if rank_of(row["turnover"]) >= need:
+            avail, _, wait, _ = vb_calc(kind, row)
+            if avail > 0 and not wait:
+                got = avail
+                await conn.execute(
+                    f"UPDATE users SET balance = balance + $1, bonus_total = bonus_total + $1, "
+                    f"{col}_at = now(), {col}_turn = $2 WHERE id=$3", got, row["turnover"], uid)
+                await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,$2,$3)",
+                                   uid, kind, got)
+    if not got:
+        await c.answer(T(lang, "rb_none"), show_alert=True)
+    else:
+        await c.answer(T(lang, "vb_got", a=fmt(got)), show_alert=True)
+    await screen_vbonus(c, uid, kind)
+
+
 @dp.callback_query(F.data.startswith("vb:"))
 async def vip_bonus(c: CallbackQuery):
     """Релоад / еженедельный / ежемесячный: закрыты рангом.
@@ -1532,7 +1640,7 @@ async def vip_bonus(c: CallbackQuery):
     need = UNLOCK[kind]
     if rank_of(u["turnover"]) < need:
         return await c.answer(T(lang, "locked", rank=RANKS[need][lang]), show_alert=True)
-    await c.answer(T(lang, "soon"), show_alert=True)
+    await screen_vbonus(c, c.from_user.id, kind)
 
 
 @dp.callback_query(F.data == "rb")
