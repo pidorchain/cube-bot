@@ -63,6 +63,9 @@ LIVE_CHANNEL = os.environ.get("LIVE_CHANNEL", "").strip()
 if LIVE_CHANNEL.lstrip("-").isdigit():
     LIVE_CHANNEL = int(LIVE_CHANNEL)
 LIVE_URL = os.environ.get("LIVE_URL", "").strip()
+# Лимиты под размер банка (в центах). Меняются переменными окружения на Render.
+MAX_WIN_C = int(os.environ.get("MAX_WIN_C", "200"))    # макс. чистый выигрыш за ставку (2 $)
+MIN_WD_C = int(os.environ.get("MIN_WD_C", "100"))      # минимальный вывод (1 $)
 # Обязательная подписка: REQUIRED_CHANNEL — @username или -100..., бот должен быть админом канала.
 # SUB_URL — ссылка для кнопки «Подписаться» (для @username подставится сама).
 REQUIRED_CHANNEL = os.environ.get("REQUIRED_CHANNEL", "").strip()
@@ -84,9 +87,10 @@ REF_PCT = 0.50                    # доля реферера от оценоч�
 REF_UNITS_PER_CENT = round(EDGE_EST * REF_PCT * 10000)    # 250 на каждый цент ставки
 
 RTP = 0.96          # возврат игрокам; 1 - RTP = преимущество заведения
-MAX_MULT = 1000
+MAX_MULT = float(os.environ.get("MAX_MULT", "20"))   # потолок множителя выигрыша (xN)
 COMMISSION = 0.15   # комиссия с каждого выигрыша (от суммы выплаты)
-MIN_BET_C, MAX_BET_C = 10, 10_000   # в центах: 0.10 $ .. 100 $
+MIN_BET_C = 10                                          # 0.10 $
+MAX_BET_C = int(os.environ.get("MAX_BET_C", "1000"))   # макс. ставка, по умолчанию 10 $
 
 bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
@@ -216,6 +220,19 @@ TXT = {
                     "затем нажмите «Я подписался».",
         "sub_btn": "📢 Подписаться", "sub_check": "✅ Я подписался",
         "sub_no": "Подписка не найдена. Подпишитесь на канал и нажмите кнопку ещё раз.",
+        "k_withdraw": "Вывод",
+        "max_win": "Лимит выигрыша за одну ставку — {w} $. Для этого исхода максимальная "
+                   "ставка на бросок — {b} $.",
+        "max_win_na": "Этот исход сейчас недоступен: выигрыш превысит лимит {w} $ за ставку.",
+        "wd_ask": "Введите сумму вывода в $ (минимум {m} $). Доступно: {bal} $.",
+        "wd_bad": "Введите сумму числом, не меньше {m} $.",
+        "wd_details": "Сумма: {a} $. Теперь напишите реквизиты для выплаты "
+                      "(например, @username в Telegram).",
+        "wd_bad_details": "Реквизиты слишком короткие, напишите ещё раз.",
+        "wd_sent": "✅ Заявка #{id} на вывод {a} $ принята. Сумма списана с баланса, "
+                   "выплата вручную. Мы напишем, когда она будет готова.",
+        "wd_paid": "✅ Вывод #{id} на {a} $ выплачен.",
+        "wd_rejected": "❌ Вывод #{id} отклонён, {a} $ возвращены на баланс.",
         "k_spin": "Бонус спин",
         "earn_text": "🤑 Зарабатывай на чатах 50% с прибыли казино!\n\n"
                      "Новые пользователи, которые не заходили в бота, автоматически "
@@ -369,6 +386,17 @@ TXT = {
                     "then tap \"I subscribed\".",
         "sub_btn": "📢 Subscribe", "sub_check": "✅ I subscribed",
         "sub_no": "Subscription not found. Subscribe to the channel and tap the button again.",
+        "k_withdraw": "Withdrawal",
+        "max_win": "Max win per bet is {w} $. For this outcome the maximum stake per throw is {b} $.",
+        "max_win_na": "This outcome is unavailable right now: the win would exceed the {w} $ limit.",
+        "wd_ask": "Enter the withdrawal amount in $ (minimum {m} $). Available: {bal} $.",
+        "wd_bad": "Enter the amount as a number, at least {m} $.",
+        "wd_details": "Amount: {a} $. Now send the payout details (e.g. your Telegram @username).",
+        "wd_bad_details": "Details are too short, please send them again.",
+        "wd_sent": "✅ Withdrawal #{id} for {a} $ accepted. The amount was deducted from your "
+                   "balance; payouts are manual. We will message you when it is paid.",
+        "wd_paid": "✅ Withdrawal #{id} for {a} $ has been paid.",
+        "wd_rejected": "❌ Withdrawal #{id} was rejected, {a} $ returned to your balance.",
         "k_spin": "Bonus spin",
         "earn_text": "🤑 Earn from chats: 50% of the casino's profit!\n\n"
                      "New users who have never opened the bot automatically become "
@@ -518,7 +546,7 @@ _RAW = {
 # сколько бросков доступно в игре и «до xN» для списка игр
 MAX_X = {"dice": 216, "soccer": 25, "basket": 25, "darts": 36, "bowl": 36, "slots": 400}
 GAMES = {
-    g: {**d, "max_throws": max(d["layouts"]), "max_x": MAX_X[g],
+    g: {**d, "max_throws": max(d["layouts"]), "max_x": min(MAX_X[g], MAX_MULT),
         "outcomes": {n: [o for row in rows for o in row] for n, rows in d["layouts"].items()}}
     for g, d in _RAW.items()
 }
@@ -563,6 +591,21 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_claimed BIGINT NOT NULL DEFAULT 0
 ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS spin_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_chat BIGINT;
+CREATE TABLE IF NOT EXISTS rolls(
+    id BIGSERIAL PRIMARY KEY,
+    game TEXT NOT NULL,
+    value INT NOT NULL,
+    ts TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS rolls_game_idx ON rolls(game, value);
+CREATE TABLE IF NOT EXISTS withdrawals(
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    amount BIGINT NOT NULL,
+    details TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS rl_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS rl_turn BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS wk_at TIMESTAMPTZ;
@@ -678,13 +721,13 @@ def main_kb(lang):
 
 
 def games_kb(lang):
-    btns = [ib(f"{d['emoji']} (до x{d['max_x']})", f"g:{k}") for k, d in GAMES.items()]
+    btns = [ib(f"{d['emoji']} (до x{d['max_x']:g})", f"g:{k}") for k, d in GAMES.items()]
     return InlineKeyboardMarkup(inline_keyboard=[btns[:3], btns[3:]])
 
 
 def wallet_kb(lang):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [ib(T(lang, "deposit"), "m:deposit"), ib(T(lang, "withdraw"), "soon")],
+        [ib(T(lang, "deposit"), "m:deposit"), ib(T(lang, "withdraw"), "wd:start")],
         [ib(T(lang, "tx"), "m:tx")],
         [ib(T(lang, "back"), "m:main")],
     ])
@@ -798,7 +841,7 @@ async def screen_profile(ev, uid):
              reg=f"{u['created']:%d.%m.%Y}", bal=fmt(u["balance"]), turn=fmt(u["turnover"]),
              bonus=fmt(u["bonus_total"]), dep=fmt(tot["dep"]), wd=fmt(tot["wd"]))
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [ib(T(lang, "deposit"), "m:deposit"), ib(T(lang, "withdraw"), "soon")],
+        [ib(T(lang, "deposit"), "m:deposit"), ib(T(lang, "withdraw"), "wd:start")],
         [ib(T(lang, "tx"), "m:tx")],
         [ib(T(lang, "settings"), "m:pset")],
         [ib("🇷🇺 Русский" + (" ✓" if lang == "ru" else ""), "pl:ru"),
@@ -1206,6 +1249,7 @@ async def reply_buttons(m: Message):
     uid = m.from_user.id
     AWAIT_NICK.discard(uid)
     CHECK_STATE.pop(uid, None)
+    WD_STATE.pop(uid, None)
     ADMIN_STATE.pop(uid, None)
     if action == "r_bal":
         await screen_wallet(m, uid)
@@ -1221,6 +1265,7 @@ async def nav(c: CallbackQuery):
     where = c.data[2:]
     AWAIT_NICK.discard(uid)
     CHECK_STATE.pop(uid, None)
+    WD_STATE.pop(uid, None)
     ADMIN_STATE.pop(uid, None)
     screens = {"main": screen_main, "play": screen_games, "wallet": screen_wallet,
                "settings": screen_settings, "tx": screen_tx,
@@ -1431,6 +1476,193 @@ async def inline_checks(q: InlineQuery):
 
 
 # ---------- админка (только ADMIN_ID) ----------
+# ---------- вывод (заявки, выплата вручную) ----------
+WD_STATE = {}                    # uid -> {"step": "amount"|"details", "amount": cents}
+
+
+def waiting_wd(m: Message) -> bool:
+    t = m.text or ""
+    return (m.from_user.id in WD_STATE and not t.startswith("/")
+            and t not in ACTION_BY_TEXT)
+
+
+@dp.callback_query(F.data == "wd:start")
+async def wd_start(c: CallbackQuery):
+    uid = c.from_user.id
+    u = await get_user(uid)
+    lang = u["lang"]
+    if u["balance"] < MIN_WD_C:
+        return await c.answer(T(lang, "wd_bad", m=fmt(MIN_WD_C)), show_alert=True)
+    CHECK_STATE.pop(uid, None)
+    AWAIT_NICK.discard(uid)
+    WD_STATE[uid] = {"step": "amount"}
+    await c.answer()
+    await c.message.answer(T(lang, "wd_ask", m=fmt(MIN_WD_C), bal=fmt(u["balance"])))
+
+
+async def create_withdrawal(uid, cents, details):
+    """Атомарно списываем баланс и создаём заявку. None — не хватило средств."""
+    async with pool.acquire() as conn, conn.transaction():
+        ok = await conn.fetchval(
+            "UPDATE users SET balance = balance - $1 WHERE id=$2 AND balance >= $1 RETURNING 1",
+            cents, uid)
+        if not ok:
+            return None
+        wid = await conn.fetchval(
+            "INSERT INTO withdrawals(user_id, amount, details) VALUES($1,$2,$3) RETURNING id",
+            uid, cents, details)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)",
+                           uid, -cents)
+        return wid
+
+
+@dp.message(F.chat.type == "private", F.text, waiting_wd)
+async def wd_input(m: Message):
+    uid = m.from_user.id
+    u = await get_user(uid)
+    lang = u["lang"]
+    s_ = WD_STATE[uid]
+    if s_["step"] == "amount":
+        cents = parse_money(m.text)
+        if cents is None or cents < MIN_WD_C:
+            return await m.answer(T(lang, "wd_bad", m=fmt(MIN_WD_C)))
+        if cents > u["balance"]:
+            return await m.answer(T(lang, "no_funds"))
+        s_.update(step="details", amount=cents)
+        return await m.answer(T(lang, "wd_details", a=fmt(cents)))
+    details = (m.text or "").strip()[:200]
+    if len(details) < 3:
+        return await m.answer(T(lang, "wd_bad_details"))
+    WD_STATE.pop(uid, None)
+    wid = await create_withdrawal(uid, s_["amount"], details)
+    if not wid:
+        return await m.answer(T(lang, "no_funds"))
+    await m.answer(T(lang, "wd_sent", id=wid, a=fmt(s_["amount"])))
+    if ADMIN_ID:
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            ib("✅ Выплачено", f"wdok:{wid}"), ib("❌ Отклонить", f"wdno:{wid}")]])
+        try:
+            await bot.send_message(
+                ADMIN_ID,
+                f"💸 Заявка на вывод #{wid}\nИгрок: <a href=\"tg://user?id={uid}\">"
+                f"{html.escape(m.from_user.full_name)}</a> ({uid})\n"
+                f"Сумма: <b>{fmt(s_['amount'])} $</b>\nРеквизиты: {html.escape(details)}",
+                reply_markup=kb)
+        except Exception:
+            logging.exception("withdraw admin notify failed")
+
+
+@dp.callback_query(F.data.startswith(("wdok:", "wdno:")))
+async def wd_decide(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer()
+    kind, _, sid = c.data.partition(":")
+    wid = int(sid)
+    paid = kind == "wdok"
+    async with pool.acquire() as conn, conn.transaction():
+        r = await conn.fetchrow(
+            "UPDATE withdrawals SET status=$2 WHERE id=$1 AND status='pending' "
+            "RETURNING user_id, amount", wid, "paid" if paid else "rejected")
+        if r and not paid:                      # отказ: возвращаем деньги, вывод в истории гасим
+            await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2",
+                               r["amount"], r["user_id"])
+            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)",
+                               r["user_id"], r["amount"])
+    if not r:
+        return await c.answer("Уже обработано", show_alert=True)
+    await c.answer()
+    try:
+        await c.message.edit_text(c.message.html_text + ("\n\n✅ ВЫПЛАЧЕНО" if paid else "\n\n❌ ОТКЛОНЕНО"),
+                                  reply_markup=None)
+    except Exception:
+        pass
+    try:
+        lang = (await get_user(r["user_id"]))["lang"]
+        await bot.send_message(r["user_id"], T(lang, "wd_paid" if paid else "wd_rejected",
+                                               id=wid, a=fmt(r["amount"])))
+    except Exception:
+        logging.exception("withdraw user notify failed")
+
+
+@dp.message(Command("rtp"))
+async def cmd_rtp(m: Message):
+    """Админ: реальные частоты бросков и фактический возврат игрокам по исходам (1 бросок)."""
+    if not is_admin(m.from_user.id):
+        return
+    lines = []
+    for gkey, g in GAMES.items():
+        rows = await pool.fetch("SELECT value, count(*) AS c FROM rolls WHERE game=$1 "
+                                "GROUP BY value", gkey)
+        cnt = {r["value"]: r["c"] for r in rows}
+        total = sum(cnt.values())
+        if total < 100:
+            lines.append(f"{g['emoji']} мало данных ({total} бросков, нужно 100+)")
+            continue
+        res = []
+        for i, (name, pred) in enumerate(g["outcomes"][1]):
+            p = sum(c for v, c in cnt.items() if pred([v])) / total
+            res.append((p * mult(gkey, 1, i) * (1 - COMMISSION), name, p))
+        res.sort(reverse=True)
+        top = "; ".join(f"{n} {r * 100:.0f}%" for r, n, _ in res[:3])
+        lines.append(f"{g['emoji']} бросков {total}. Самые выгодные игроку: {top}")
+    await m.answer("📊 Фактический возврат игрокам (100% = казино в ноль, ниже = вы в плюсе; "
+                   "ожидаем около 85%)\n\n" + "\n".join(lines), parse_mode=None)
+
+
+@dp.message(Command("resetbalances"))
+async def cmd_reset_balances(m: Message):
+    """Админ: обнулить баланс у всех игроков (с подтверждением)."""
+    if not is_admin(m.from_user.id):
+        return
+    r = await pool.fetchrow(
+        "SELECT COUNT(*) FILTER (WHERE balance > 0) AS n, COALESCE(SUM(balance), 0) AS s FROM users")
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        ib("✅ Да, обнулить всем", "resetbal:yes"), ib("Отмена", "resetbal:no")]])
+    await m.answer(
+        f"⚠️ Обнулить баланс у ВСЕХ игроков?\n\nИгроков с балансом: {r['n']}\n"
+        f"Общая сумма: {fmt(r['s'])} $\n\n"
+        "Действие необратимо. Перед этим сделайте /backup.", reply_markup=kb)
+
+
+@dp.callback_query(F.data.in_({"resetbal:yes", "resetbal:no"}))
+async def reset_balances_confirm(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer()
+    if c.data == "resetbal:no":
+        await c.answer()
+        return await c.message.edit_text("Отменено.", reply_markup=None)
+    async with pool.acquire() as conn, conn.transaction():
+        # в истории каждого игрока остаётся запись «Списание» на сумму баланса
+        await conn.execute(
+            "INSERT INTO tx(user_id, kind, amount) SELECT id, 'take', -balance "
+            "FROM users WHERE balance > 0")
+        res = await conn.execute("UPDATE users SET balance = 0 WHERE balance > 0")
+    await c.answer()
+    await c.message.edit_text(f"✅ Балансы обнулены ({res}).", reply_markup=None)
+
+
+@dp.message(Command("bank"))
+async def cmd_bank(m: Message):
+    """Админ: сколько вы должны игрокам и в плюсе ли казино."""
+    if not is_admin(m.from_user.id):
+        return
+    b = await pool.fetchrow(
+        "SELECT COALESCE(SUM(balance),0) AS liab, COUNT(*) FILTER (WHERE balance > 0) AS n "
+        "FROM users")
+    t = await pool.fetchrow(
+        "SELECT COALESCE(SUM(amount) FILTER (WHERE kind='deposit'),0) AS dep, "
+        "COALESCE(-SUM(amount) FILTER (WHERE kind='withdraw'),0) AS wd FROM tx")
+    w = await pool.fetchrow(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS s FROM withdrawals "
+        "WHERE status='pending'")
+    net = t["dep"] - t["wd"] - b["liab"]
+    await m.answer(
+        f"🏦 Банк\n\nДолг игрокам (сумма балансов): {fmt(b['liab'])} $ ({b['n']} игроков)\n"
+        f"Пополнено всего: {fmt(t['dep'])} $\nВыведено и в заявках: {fmt(t['wd'])} $\n"
+        f"Заявок ждут выплаты: {w['n']} на {fmt(w['s'])} $\n\n"
+        f"Ваш результат, если все выведут баланс сейчас: {fmt(net)} $")
+
+
 ADMIN_STATE = {}                 # uid -> "give" | "take" | "info"
 ADMIN_ID_RE = re.compile(r"^\s*(\d{1,15})\s*$")
 ADMIN_ID_AMOUNT_RE = re.compile(r"^\s*(\d{1,15})\s+(\d+(?:[.,]\d{1,2})?)\s*\$?\s*$")
@@ -2103,6 +2335,13 @@ async def place_bet(c: CallbackQuery):
         u = await get_user(uid)
         lang = u["lang"]
         stake = u["bet"] * n                        # n бросков = n ставок
+        if MAX_WIN_C:                               # лимит возможного выигрыша под размер банка
+            potential = round(stake * mult(gkey, n, int(idx)) * (1 - COMMISSION))
+            if potential > MAX_WIN_C:
+                b = int(MAX_WIN_C / (mult(gkey, n, int(idx)) * (1 - COMMISSION)) / n)
+                text = (T(lang, "max_win", w=fmt(MAX_WIN_C), b=fmt(b)) if b >= MIN_BET_C
+                        else T(lang, "max_win_na", w=fmt(MAX_WIN_C)))
+                return await c.answer(text, show_alert=True)
         try:
             taken = await try_take(uid, stake)      # списываем ДО броска
         except Exception:
@@ -2122,6 +2361,11 @@ async def place_bet(c: CallbackQuery):
             await add_balance(uid, stake, "refund")  # сбой Telegram: возврат ставки
             return await bot.send_message(c.message.chat.id, T(lang, "err"))
 
+        try:                                        # статистика бросков для /rtp
+            await pool.executemany("INSERT INTO rolls(game, value) VALUES($1,$2)",
+                                   [(gkey, v) for v in values])
+        except Exception:
+            logging.exception("roll log failed")
         won, prize, x = False, 0, None
         if pred(values):
             x = mult(gkey, n, int(idx))
