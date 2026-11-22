@@ -356,7 +356,7 @@ def P(name, fn):
 DICE_NUMS = [[S(str(i), {i}) for i in (1, 2, 3)], [S(str(i), {i}) for i in (4, 5, 6)]]
 EVEN, ODD, LOW, HIGH = {2, 4, 6}, {1, 3, 5}, {1, 2, 3}, {4, 5, 6}
 # ⚽ ПРОВЕРЬТЕ через /test ⚽ и поправьте номера под анимацию:
-SOC_CENTER, SOC_CORNER, SOC_POST_GOAL, SOC_POST_MISS = 3, 4, 5, 2
+SOC_CENTER, SOC_CORNER, SOC_POST_GOAL, SOC_POST_MISS = 3, 5, 4, 2
 SOCCER_GOAL, SOCCER_MISS = {3, 4, 5}, {1, 2}
 BASKET_GOAL, BASKET_MISS = {4, 5}, {1, 2, 3}
 SLOT_COMBO = {1, 22, 43, 64}
