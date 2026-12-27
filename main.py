@@ -855,8 +855,9 @@ dp.callback_query.outer_middleware(OwnerGate())
 
 async def screen_main(ev, uid):
     u = await get_user(uid)
-    alerts = f" - {ALERTS_URL}" if ALERTS_URL else ""
-    await show(ev, T(u["lang"], "main", alerts=alerts) + "\n\n" + T(u["lang"], "demo_note"), main_kb(u["lang"]))
+    link = ALERTS_URL or LIVE_URL
+    alerts = f" - {link}" if link else ""
+    await show(ev, T(u["lang"], "main", alerts=alerts), main_kb(u["lang"]))
 
 
 async def screen_games(ev, uid):
