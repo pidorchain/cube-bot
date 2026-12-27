@@ -16,6 +16,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode, quote
 
 import aiohttp
 import asyncpg
+from PIL import Image, ImageDraw, ImageFont
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F, BaseMiddleware
 from aiogram.client.default import DefaultBotProperties
@@ -23,7 +24,7 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandObject
 from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, Update, BufferedInputFile, BotCommand,
-                           InlineQuery, InlineQueryResultArticle, InputTextMessageContent,
+                           InlineQuery, InlineQueryResultPhoto,
                            InlineQueryResultsButton,
                            InlineKeyboardMarkup, InlineKeyboardButton,
                            ReplyKeyboardMarkup, KeyboardButton,
@@ -65,7 +66,7 @@ if LIVE_CHANNEL.lstrip("-").isdigit():
     LIVE_CHANNEL = int(LIVE_CHANNEL)
 LIVE_URL = os.environ.get("LIVE_URL", "").strip()
 # Лимиты под размер банка (в центах). Меняются переменными окружения на Render.
-MAX_WIN_C = int(os.environ.get("MAX_WIN_C", "200"))    # макс. чистый выигрыш за ставку (2 $)
+MAX_WIN_C = int(os.environ.get("MAX_WIN_C", "100000"))    # макс. чистый выигрыш за ставку (2 $)
 MIN_WD_C = int(os.environ.get("MIN_WD_C", "100"))      # минимальный вывод (1 $)
 # Обязательная подписка: REQUIRED_CHANNEL — @username или -100..., бот должен быть админом канала.
 # SUB_URL — ссылка для кнопки «Подписаться» (для @username подставится сама).
@@ -95,7 +96,7 @@ RTP = 0.96          # возврат игрокам; 1 - RTP = преимуще�
 MAX_MULT = float(os.environ.get("MAX_MULT", "20"))   # потолок множителя выигрыша (xN)
 COMMISSION = 0.15   # комиссия с каждого выигрыша (от суммы выплаты)
 MIN_BET_C = 10                                          # 0.10 $
-MAX_BET_C = int(os.environ.get("MAX_BET_C", "1000"))   # макс. ставка, по умолчанию 10 $
+MAX_BET_C = int(os.environ.get("MAX_BET_C", "10000"))   # макс. ставка, по умолчанию 10 $
 
 bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
@@ -106,7 +107,7 @@ pool: asyncpg.Pool = None
 TXT = {
     "ru": {
         "welcome": "👋 Добро пожаловать! Кнопки управления внизу.",
-        "main": "🎰 Канал, где публикуются крупные ставки, депозиты и выводы{alerts}\n\n"
+        "main": "🎰 Канал, где публикуются крупные ставки{alerts}\n\n"
                 "🧑‍💼 Появилась возможность добавлять дилеров в чат для комфортной игры!",
         "play": "🎮 Играть", "wallet": "💰 Кошелёк", "bonus": "Бонус спин",
         "ref": "Реф. программа", "checks": "Чеки", "top": "Топ",
@@ -114,7 +115,7 @@ TXT = {
         "profile": "Профиль",
         "profile_text": "👤 Имя: {name}\n🆔 Ваш ID: <code>{id}</code>\n🕒 Регистрация: {reg}\n\n"
                         "💰 Баланс: {bal} $\n📊 Оборот: {turn} $\n🎁 Бонусов выдано: {bonus} $\n\n"
-                        "📥 Пополнений: {dep} $\n📤 Выводов: {wd} $",
+                        "🧪 Demo",
         "vip_home": "Ранг - {icon} {name}\n\nВаш VIP прогресс - {pct}%\n{bar}\n\n"
                     "{icon} {name} → {nicon} {nname}\n\n"
                     "📊 Оборот: {turn} $\n🔼 До след. ранга: {left} $",
@@ -200,6 +201,13 @@ TXT = {
                          "Изменить ставку: напишите «ставка 0.5»",
         "lang_ok": "✅ Язык изменён",
         "soon": "Скоро будет доступно",
+        'k_demo': 'Демо-пополнение',
+        'demo_note': '🧪 Демо: деньги виртуальные, вывода нет.',
+        'demo_alert': '🧪 Это демо-казино: пополнение и вывод недоступны.',
+        'private_only': 'Это доступно только в личке с ботом',
+        'not_yours': 'Это не ваше меню. Напишите /game',
+        "bet_max": "Максимальная сумма ставки: {hi} $",
+        "win_cap": "Возможный чистый выигрыш больше лимита {w} $. Уменьшите ставку.",
         "no_funds": "Недостаточно средств",
         "wait": "Дождитесь окончания броска",
         "win": "🎉 «{o}» — победа! +{p} $\n💸 Комиссия {pc}%: −{f} $",
@@ -247,7 +255,7 @@ TXT = {
         "earn_add": "➕ Добавить бота в чат",
         "earn_refs": "🤝 Реф. программа",
         "grp_added": "👋 Бот добавлен в чат!\n\nИграть прямо здесь: /game\n"
-                     "Изменить ставку: /bet 1\nКошелёк, пополнение и профиль — в боте.",
+                     "Изменить ставку: /bet 1\nКошелёк и профиль — в боте.",
         "grp_open": "🎰 Открыть бота",
         "ctop_btn": "🏆 Топ чатов", "ctop_title": "🏆 Топ чатов по обороту игроков из чата:",
         "ctop_empty": "Пока нет чатов с игроками.",
@@ -278,7 +286,7 @@ TXT = {
     },
     "en": {
         "welcome": "👋 Welcome! Controls are at the bottom.",
-        "main": "🎰 Channel with big bets, deposits and withdrawals{alerts}\n\n"
+        "main": "🎰 Channel with big bets{alerts}\n\n"
                 "🧑‍💼 You can now add dealers to a chat for comfortable play!",
         "play": "🎮 Play", "wallet": "💰 Wallet", "bonus": "Bonus spin",
         "ref": "Referrals", "checks": "Checks", "top": "Top",
@@ -286,7 +294,7 @@ TXT = {
         "profile": "Profile",
         "profile_text": "👤 Name: {name}\n🆔 Your ID: <code>{id}</code>\n🕒 Registered: {reg}\n\n"
                         "💰 Balance: {bal} $\n📊 Turnover: {turn} $\n🎁 Bonuses given: {bonus} $\n\n"
-                        "📥 Deposits: {dep} $\n📤 Withdrawals: {wd} $",
+                        "🧪 Demo",
         "vip_home": "Rank - {icon} {name}\n\nYour VIP progress - {pct}%\n{bar}\n\n"
                     "{icon} {name} → {nicon} {nname}\n\n"
                     "📊 Turnover: {turn} $\n🔼 To next rank: {left} $",
@@ -372,6 +380,13 @@ TXT = {
                          "Change stake: write «stake 0.5»",
         "lang_ok": "✅ Language changed",
         "soon": "Coming soon",
+        'k_demo': 'Demo refill',
+        'demo_note': '🧪 Demo: virtual money, no withdrawals.',
+        'demo_alert': '🧪 This is a demo casino: deposits and withdrawals are unavailable.',
+        'private_only': 'Available only in a private chat with the bot',
+        'not_yours': 'Not your menu. Send /game',
+        "bet_max": "Maximum stake: ${hi}",
+        "win_cap": "Possible net win exceeds the ${w} limit. Lower your stake.",
         "no_funds": "Insufficient funds",
         "wait": "Wait for the throw to finish",
         "win": "🎉 «{o}» — you win! +{p} $\n💸 Fee {pc}%: −{f} $",
@@ -417,7 +432,7 @@ TXT = {
         "earn_add": "➕ Add the bot to a chat",
         "earn_refs": "🤝 Referral program",
         "grp_added": "👋 The bot has been added to the chat!\n\nPlay right here: /game\n"
-                     "Change stake: /bet 1\nWallet, deposits and profile are in the bot.",
+                     "Change stake: /bet 1\nWallet and profile are in the bot.",
         "grp_open": "🎰 Open the bot",
         "ctop_btn": "🏆 Top chats", "ctop_title": "🏆 Top chats by turnover of its players:",
         "ctop_empty": "No chats with players yet.",
@@ -610,6 +625,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_claimed BIGINT NOT NULL DEFAULT 0
 ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS spin_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_chat BIGINT;
+ALTER TABLE users ALTER COLUMN balance SET DEFAULT 0;
 CREATE TABLE IF NOT EXISTS rolls(
     id BIGSERIAL PRIMARY KEY,
     game TEXT NOT NULL,
@@ -753,7 +769,7 @@ def games_kb(lang):
 
 def wallet_kb(lang):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [ib(T(lang, "deposit"), "m:deposit"), ib(T(lang, "withdraw"), "wd:start")],
+        [ib(T(lang, "deposit"), "demo:dep"), ib(T(lang, "withdraw"), "demo:wd")],
         [ib(T(lang, "tx"), "m:tx")],
         [ib(T(lang, "back"), "m:main")],
     ])
@@ -790,22 +806,57 @@ def game_kb(uid, lang):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+OWNERS = {}                      # (chat_id, message_id) -> чьё меню (только группы)
+
+
+def own(msg, uid):
+    if msg.chat.type != "private":
+        OWNERS[(msg.chat.id, msg.message_id)] = uid
+        if len(OWNERS) > 5000:
+            OWNERS.pop(next(iter(OWNERS)))
+
+
+def who(chat, user):
+    """В группе подписываем, чей это баланс."""
+    return "" if chat.type == "private" else f"👤 {html.escape(user.full_name)}\n"
+
+
 async def show(ev, text, markup):
     """Callback -> редактируем сообщение, обычное сообщение -> новый ответ."""
     if isinstance(ev, CallbackQuery):
-        try:
-            await ev.message.edit_text(text, reply_markup=markup)
-        except Exception:
-            pass                  # "message is not modified"
+        if ev.message.photo:        # у картинки-чека нет текста для редактирования
+            own(await ev.message.answer(text, reply_markup=markup), ev.from_user.id)
+        else:
+            try:
+                await ev.message.edit_text(text, reply_markup=markup)
+            except Exception:
+                pass                # "message is not modified"
         await ev.answer()
     else:
-        await ev.answer(text, reply_markup=markup)
+        own(await ev.answer(text, reply_markup=markup), ev.from_user.id)
+
+
+class OwnerGate(BaseMiddleware):
+    """В группе кнопки жмёт только владелец меню и только игровые."""
+    async def __call__(self, handler, event, data):
+        m = event.message
+        if m is None or m.chat.type == "private":
+            return await handler(event, data)
+        lang = (await get_user(event.from_user.id))["lang"]
+        if not (event.data or "").startswith(("g:", "t:", "o:", "m:play")):
+            return await event.answer(T(lang, "private_only"), show_alert=True)
+        if OWNERS.get((m.chat.id, m.message_id)) != event.from_user.id:
+            return await event.answer(T(lang, "not_yours"), show_alert=True)
+        return await handler(event, data)
+
+
+dp.callback_query.outer_middleware(OwnerGate())
 
 
 async def screen_main(ev, uid):
     u = await get_user(uid)
     alerts = f" - {ALERTS_URL}" if ALERTS_URL else ""
-    await show(ev, T(u["lang"], "main", alerts=alerts), main_kb(u["lang"]))
+    await show(ev, T(u["lang"], "main", alerts=alerts) + "\n\n" + T(u["lang"], "demo_note"), main_kb(u["lang"]))
 
 
 async def screen_games(ev, uid):
@@ -821,7 +872,8 @@ async def screen_game(ev, uid):
     s["throws"] = min(s["throws"], GAMES[s["game"]]["max_throws"])
     text = T(u["lang"], "header", bet=stake_label(u["bet"], st(uid)["throws"]),
              bal=fmt(u["balance"]))
-    await show(ev, text, game_kb(uid, u["lang"]))
+    chat = ev.message.chat if isinstance(ev, CallbackQuery) else ev.chat
+    await show(ev, who(chat, ev.from_user) + text, game_kb(uid, u["lang"]))
 
 
 async def screen_wallet(ev, uid):
@@ -867,7 +919,7 @@ async def screen_profile(ev, uid):
              reg=f"{u['created']:%d.%m.%Y}", bal=fmt(u["balance"]), turn=fmt(u["turnover"]),
              bonus=fmt(u["bonus_total"]), dep=fmt(tot["dep"]), wd=fmt(tot["wd"]))
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [ib(T(lang, "deposit"), "m:deposit"), ib(T(lang, "withdraw"), "wd:start")],
+        [ib(T(lang, "deposit"), "demo:dep"), ib(T(lang, "withdraw"), "demo:wd")],
         [ib(T(lang, "tx"), "m:tx")],
         [ib(T(lang, "settings"), "m:pset")],
         [ib("🇷🇺 Русский" + (" ✓" if lang == "ru" else ""), "pl:ru"),
@@ -1198,11 +1250,9 @@ async def screen_check_view(ev, uid, code):
     if not ch:
         return await ev.answer()
     link = await check_link(code)
-    share = (f"https://t.me/share/url?url={quote(link, safe='')}"
-             f"&text={quote(T(lang, 'ck_msg', a=fmt(ch['amount'])))}")
     rows = []
     if ch["status"] == "active":
-        rows.append([InlineKeyboardButton(text=T(lang, "ck_share"), url=share)])
+        rows += (await check_kb(lang, code, []))[:1]
         rows.append([ib(T(lang, "ck_revoke"), f"ck:rv:{code}")])
     rows.append([ib(T(lang, "back"), "ck:list")])
     text = T(lang, "ck_view", a=fmt(ch["amount"]), n=ch["total"], tot=fmt(ch["amount"] * ch["total"]),
@@ -1215,7 +1265,7 @@ async def screen_check_view(ev, uid, code):
 async def cmd_start(m: Message, command: CommandObject):
     if m.chat.type != "private":              # в чате — только ссылка на бота
         u = await get_user(m.from_user.id)
-        return await m.answer(T(u["lang"], "grp_added"), reply_markup=InlineKeyboardMarkup(
+        return await m.answer(T(u["lang"], "grp_added") + "\n\n/game · /bet 1 · /balance", reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[[InlineKeyboardButton(
                 text=T(u["lang"], "grp_open"),
                 url=f"https://t.me/{await bot_username()}?start=")]]))
@@ -1254,22 +1304,25 @@ async def cmd_start(m: Message, command: CommandObject):
     await screen_main(m, uid)
 
 
-@dp.message(Command("wallet"))
+@dp.message(Command("wallet", "balance"))
 async def cmd_wallet(m: Message):
+    if m.chat.type != "private":
+        u = await get_user(m.from_user.id)
+        return await m.reply(f"💰 {fmt(u['balance'])} $ (demo)")
     await screen_wallet(m, m.from_user.id)
 
 
-@dp.message(Command("game"))
+@dp.message(Command("game", "play"))
 async def cmd_game(m: Message):
     await screen_games(m, m.from_user.id)
 
 
-@dp.message(Command("lang"))
+@dp.message(Command("lang"), F.chat.type == "private")
 async def cmd_lang(m: Message):
     await screen_settings(m, m.from_user.id)
 
 
-@dp.message(F.text.in_(set(ACTION_BY_TEXT)))
+@dp.message(F.chat.type == "private", F.text.in_(set(ACTION_BY_TEXT)))
 async def reply_buttons(m: Message):
     action = ACTION_BY_TEXT[m.text]
     uid = m.from_user.id
@@ -1295,7 +1348,7 @@ async def nav(c: CallbackQuery):
     ADMIN_STATE.pop(uid, None)
     screens = {"main": screen_main, "play": screen_games, "wallet": screen_wallet,
                "settings": screen_settings, "tx": screen_tx,
-               "deposit": screen_deposit, "stars": screen_stars, "profile": screen_profile, "vip": screen_vip, "ref": screen_ref, "top": screen_top, "checks": screen_checks,
+               "profile": screen_profile, "vip": screen_vip, "ref": screen_ref, "top": screen_top, "checks": screen_checks,
                "pset": screen_name_settings, "bonus": screen_bonus, "earn": screen_earn, "ctop": screen_chat_top}
     await screens[where](c, uid)
 
@@ -1412,12 +1465,14 @@ async def finish_check(ev, uid, n):
         return await alert(ev, T(lang, "no_funds"))
     CHECK_STATE.pop(uid, None)
     link = await check_link(code)
-    share = (f"https://t.me/share/url?url={quote(link, safe='')}"
-             f"&text={quote(T(lang, 'ck_msg', a=fmt(amount)))}")
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=T(lang, "ck_share"), url=share)],
-        [ib(T(lang, "ck_mine"), "ck:list")], [ib(T(lang, "back"), "m:checks")]])
-    await show(ev, T(lang, "ck_done", a=fmt(amount), n=n, tot=fmt(amount * n), link=link), kb)
+    kb = InlineKeyboardMarkup(inline_keyboard=await check_kb(
+        lang, code, [ib(T(lang, "ck_mine"), "ck:list")]))
+    msg = ev.message if isinstance(ev, CallbackQuery) else ev
+    await msg.answer_photo(BufferedInputFile(check_png(amount), "check.jpg"),
+                           caption=T(lang, "ck_done", a=fmt(amount), n=n, tot=fmt(amount * n), link=link),
+                           reply_markup=kb)
+    if isinstance(ev, CallbackQuery):
+        await ev.answer()
 
 
 @dp.callback_query(F.data.startswith("ck:"))
@@ -1455,7 +1510,7 @@ async def ck_nav(c: CallbackQuery):
     await c.answer()
 
 
-@dp.message(F.text, waiting_check)
+@dp.message(F.chat.type == "private", F.text, waiting_check)
 async def check_input(m: Message):
     uid = m.from_user.id
     u = await get_user(uid)
@@ -1477,137 +1532,60 @@ async def check_input(m: Message):
     await finish_check(m, uid, int(m.text.strip()))
 
 
+@lru_cache(maxsize=256)
+def check_png(cents: int) -> bytes:
+    """Картинка чека (JPEG), крупная сумма и пометка DEMO."""
+    img = Image.new("RGB", (800, 500), "#10233f")
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((30, 30, 770, 470), 36, fill="#1b6ef3")
+    d.ellipse((560, -60, 860, 240), fill="#3385ff")
+    f = lambda size: ImageFont.load_default(size=size)
+    d.text((400, 110), "DEMO CHECK", font=f(46), fill="#cfe0ff", anchor="mm")
+    d.text((400, 260), f"${fmt(cents)}", font=f(130), fill="white", anchor="mm")
+    d.text((400, 400), "virtual money - no cash value", font=f(30), fill="#cfe0ff", anchor="mm")
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+async def check_image_handler(request: web.Request):
+    v = request.match_info["cents"]
+    if not (v.isdigit() and len(v) <= 6 and CHECK_MIN_C <= int(v) <= CHECK_MAX_C):
+        raise web.HTTPNotFound()
+    return web.Response(body=check_png(int(v)), content_type="image/jpeg")
+
+
+async def check_kb(lang, code, back):
+    if (await bot.me()).supports_inline_queries:      # выбор чата -> чек с картинкой
+        share = InlineKeyboardButton(text=T(lang, "ck_share"), switch_inline_query=code)
+    else:
+        share = InlineKeyboardButton(text=T(lang, "ck_share"),
+                                     url=f"https://t.me/share/url?url={quote(await check_link(code), safe='')}")
+    return [[share], back]
+
+
 @dp.inline_query()
 async def inline_checks(q: InlineQuery):
-    """«Создать из чата»: в любом чате @бот выдаёт ваши активные чеки для отправки.
-    Нужно включить inline-режим у бота в @BotFather (/setinline)."""
+    """@бот в любом чате -> ваши активные чеки картинками (нужен /setinline)."""
     uid = q.from_user.id
-    u = await get_user(uid)
-    lang = u["lang"]
-    rows = await pool.fetch("SELECT code, amount, total, used FROM checks WHERE creator=$1 "
-                            "AND status='active' ORDER BY created DESC LIMIT 20", uid)
+    lang = (await get_user(uid))["lang"]
+    rows = await pool.fetch("SELECT code, amount FROM checks WHERE creator=$1 AND status='active' "
+                            "AND ($2 = '' OR code=$2) ORDER BY created DESC LIMIT 20",
+                            uid, q.query.strip())
     results = []
     for r in rows:
-        link = await check_link(r["code"])
-        left = r["total"] - r["used"]
-        results.append(InlineQueryResultArticle(
-            id=r["code"], title=f"🧾 {fmt(r['amount'])} $ × {left}",
-            description=T(lang, "ck_msg", a=fmt(r["amount"])),
-            input_message_content=InputTextMessageContent(
-                message_text=T(lang, "ck_msg", a=fmt(r["amount"])), parse_mode=None),
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=T(lang, "ck_get", a=fmt(r["amount"])), url=link)]])))
+        url = f"{BASE_URL}/checkimg/{r['amount']}.jpg"
+        results.append(InlineQueryResultPhoto(
+            id=r["code"], photo_url=url, thumbnail_url=url, photo_width=800, photo_height=500,
+            caption=T(lang, "ck_msg", a=fmt(r["amount"])), parse_mode=None,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                text=T(lang, "ck_get", a=fmt(r["amount"])), url=await check_link(r["code"]))]])))
     button = InlineQueryResultsButton(text=T(lang, "ck_create"), start_parameter="checks")
-    await q.answer(results, cache_time=0, is_personal=True, button=button)
+    await q.answer(results, cache_time=1, is_personal=True, button=button)
 
 
 # ---------- админка (только ADMIN_ID) ----------
-# ---------- вывод (заявки, выплата вручную) ----------
-WD_STATE = {}                    # uid -> {"step": "amount"|"details", "amount": cents}
-
-
-def waiting_wd(m: Message) -> bool:
-    t = m.text or ""
-    return (m.from_user.id in WD_STATE and not t.startswith("/")
-            and t not in ACTION_BY_TEXT)
-
-
-@dp.callback_query(F.data == "wd:start")
-async def wd_start(c: CallbackQuery):
-    uid = c.from_user.id
-    u = await get_user(uid)
-    lang = u["lang"]
-    if u["balance"] < MIN_WD_C:
-        return await c.answer(T(lang, "wd_bad", m=fmt(MIN_WD_C)), show_alert=True)
-    CHECK_STATE.pop(uid, None)
-    AWAIT_NICK.discard(uid)
-    WD_STATE[uid] = {"step": "amount"}
-    await c.answer()
-    await c.message.answer(T(lang, "wd_ask", m=fmt(MIN_WD_C), bal=fmt(u["balance"])))
-
-
-async def create_withdrawal(uid, cents, details):
-    """Атомарно списываем баланс и создаём заявку. None — не хватило средств."""
-    async with pool.acquire() as conn, conn.transaction():
-        ok = await conn.fetchval(
-            "UPDATE users SET balance = balance - $1 WHERE id=$2 AND balance >= $1 RETURNING 1",
-            cents, uid)
-        if not ok:
-            return None
-        wid = await conn.fetchval(
-            "INSERT INTO withdrawals(user_id, amount, details) VALUES($1,$2,$3) RETURNING id",
-            uid, cents, details)
-        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)",
-                           uid, -cents)
-        return wid
-
-
-@dp.message(F.chat.type == "private", F.text, waiting_wd)
-async def wd_input(m: Message):
-    uid = m.from_user.id
-    u = await get_user(uid)
-    lang = u["lang"]
-    s_ = WD_STATE[uid]
-    if s_["step"] == "amount":
-        cents = parse_money(m.text)
-        if cents is None or cents < MIN_WD_C:
-            return await m.answer(T(lang, "wd_bad", m=fmt(MIN_WD_C)))
-        if cents > u["balance"]:
-            return await m.answer(T(lang, "no_funds"))
-        s_.update(step="details", amount=cents)
-        return await m.answer(T(lang, "wd_details", a=fmt(cents)))
-    details = (m.text or "").strip()[:200]
-    if len(details) < 3:
-        return await m.answer(T(lang, "wd_bad_details"))
-    WD_STATE.pop(uid, None)
-    wid = await create_withdrawal(uid, s_["amount"], details)
-    if not wid:
-        return await m.answer(T(lang, "no_funds"))
-    await m.answer(T(lang, "wd_sent", id=wid, a=fmt(s_["amount"])))
-    if ADMIN_ID:
-        kb = InlineKeyboardMarkup(inline_keyboard=[[
-            ib("✅ Выплачено", f"wdok:{wid}"), ib("❌ Отклонить", f"wdno:{wid}")]])
-        try:
-            await bot.send_message(
-                ADMIN_ID,
-                f"💸 Заявка на вывод #{wid}\nИгрок: <a href=\"tg://user?id={uid}\">"
-                f"{html.escape(m.from_user.full_name)}</a> ({uid})\n"
-                f"Сумма: <b>{fmt(s_['amount'])} $</b>\nРеквизиты: {html.escape(details)}",
-                reply_markup=kb)
-        except Exception:
-            logging.exception("withdraw admin notify failed")
-
-
-@dp.callback_query(F.data.startswith(("wdok:", "wdno:")))
-async def wd_decide(c: CallbackQuery):
-    if not is_admin(c.from_user.id):
-        return await c.answer()
-    kind, _, sid = c.data.partition(":")
-    wid = int(sid)
-    paid = kind == "wdok"
-    async with pool.acquire() as conn, conn.transaction():
-        r = await conn.fetchrow(
-            "UPDATE withdrawals SET status=$2 WHERE id=$1 AND status='pending' "
-            "RETURNING user_id, amount", wid, "paid" if paid else "rejected")
-        if r and not paid:                      # отказ: возвращаем деньги, вывод в истории гасим
-            await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2",
-                               r["amount"], r["user_id"])
-            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)",
-                               r["user_id"], r["amount"])
-    if not r:
-        return await c.answer("Уже обработано", show_alert=True)
-    await c.answer()
-    try:
-        await c.message.edit_text(c.message.html_text + ("\n\n✅ ВЫПЛАЧЕНО" if paid else "\n\n❌ ОТКЛОНЕНО"),
-                                  reply_markup=None)
-    except Exception:
-        pass
-    try:
-        lang = (await get_user(r["user_id"]))["lang"]
-        await bot.send_message(r["user_id"], T(lang, "wd_paid" if paid else "wd_rejected",
-                                               id=wid, a=fmt(r["amount"])))
-    except Exception:
-        logging.exception("withdraw user notify failed")
+WD_STATE = {}
 
 
 @dp.message(Command("rtp"))
@@ -1794,7 +1772,7 @@ def waiting_admin(m: Message) -> bool:
             and not t.startswith("/") and t not in ACTION_BY_TEXT)
 
 
-@dp.message(F.text, waiting_admin)
+@dp.message(F.chat.type == "private", F.text, waiting_admin)
 async def admin_input(m: Message):
     uid = m.from_user.id
     mode = ADMIN_STATE[uid]
@@ -1991,7 +1969,7 @@ def waiting_nick(m: Message) -> bool:
             and t not in ACTION_BY_TEXT)
 
 
-@dp.message(F.text, waiting_nick)
+@dp.message(F.chat.type == "private", F.text, waiting_nick)
 async def nick_set(m: Message):
     uid = m.from_user.id
     u = await get_user(uid)
@@ -2016,6 +1994,8 @@ async def apply_bet(m: Message, raw: str):
     cents = round(float(mt.group(1).replace(",", ".")) * 100)
     if cents < MIN_BET_C:
         return await m.answer(T(lang, "bet_min", lo=fmt(MIN_BET_C)))
+    if cents > MAX_BET_C:
+        return await m.answer(T(lang, "bet_max", hi=fmt(MAX_BET_C)))
     await pool.execute("UPDATE users SET bet=$1 WHERE id=$2", cents, m.from_user.id)
     await m.answer(T(lang, "bet_ok", b=fmt(cents)))
 
@@ -2369,6 +2349,12 @@ async def place_bet(c: CallbackQuery):
         u = await get_user(uid)
         lang = u["lang"]
         stake = u["bet"] * n                        # n бросков = n ставок
+        # лимиты проверяем ДО списания: выигрыш после ставки не урезаем
+        if stake > MAX_BET_C:
+            return await c.answer(T(lang, "bet_max", hi=fmt(MAX_BET_C)), show_alert=True)
+        gross = round(stake * mult(gkey, n, int(idx)))
+        if gross - round(gross * COMMISSION) - stake > MAX_WIN_C:
+            return await c.answer(T(lang, "win_cap", w=fmt(MAX_WIN_C)), show_alert=True)
         try:
             taken = await try_take(uid, stake)      # списываем ДО броска
         except Exception:
@@ -2409,29 +2395,12 @@ async def place_bet(c: CallbackQuery):
             text += f"\n🔧 value: {values}"
         await live_post(uid, gkey, name, stake, won, prize, x)
         u = await get_user(uid)
-        await bot.send_message(
+        sent = await bot.send_message(
             c.message.chat.id,
-            f"{text}\n\n" + T(lang, "header", bet=stake_label(u["bet"], st(uid)["throws"]),
+            who(c.message.chat, c.from_user) + f"{text}\n\n" + T(lang, "header", bet=stake_label(u["bet"], st(uid)["throws"]),
                               bal=fmt(u["balance"])),
             reply_markup=game_kb(uid, lang))
-
-
-# ---------- Crypto Pay (CryptoBot) ----------
-http: aiohttp.ClientSession = None
-
-
-async def cp_call(method, params=None):
-    async with http.post(f"{CP_HOST}/api/{method}", json=params or {},
-                         headers={"Crypto-Pay-API-Token": CP_TOKEN},
-                         timeout=aiohttp.ClientTimeout(total=15)) as r:
-        data = await r.json(content_type=None)
-    if not data.get("ok"):
-        raise RuntimeError(f"CryptoPay {method}: {data}")
-    return data["result"]
-
-
-def cp_items(res):
-    return res.get("items", []) if isinstance(res, dict) else res
+        own(sent, uid)
 
 
 async def alert(ev, text):
@@ -2441,240 +2410,17 @@ async def alert(ev, text):
         await ev.answer(text)
 
 
-async def screen_deposit(ev, uid):
-    u = await get_user(uid)
-    lang = u["lang"]
-    if not CP_TOKEN:                       # крипто не настроено — сразу звёзды
-        return await screen_stars(ev, uid)
-    btns = [ib(f"{a} $", f"d:{a}") for a in DEP_AMOUNTS]
-    kb = InlineKeyboardMarkup(inline_keyboard=[btns[:3], btns[3:],
-                                               [ib(T(lang, "dep_stars_btn"), "m:stars")],
-                                               [ib(T(lang, "back"), "m:wallet")]])
-    await show(ev, T(lang, "dep_title", lo=MIN_DEP, hi=MAX_DEP), kb)
-
-
-# ---------- пополнение Telegram Stars (XTR) ----------
-def stars_usd(stars: int) -> str:
-    return fmt(stars * STAR_C)
-
-
-async def screen_stars(ev, uid):
-    u = await get_user(uid)
-    lang = u["lang"]
-    btns = [ib(f"{n} ⭐ → {stars_usd(n)} $", f"ds:{n}") for n in STAR_PACKS if n <= STAR_MAX]
-    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
-    rows.append([ib(T(lang, "back"), "m:deposit" if CP_TOKEN else "m:wallet")])
-    await show(ev, T(lang, "stars_title", p=f"{100 / STAR_C:g}", mx=STAR_MAX),
-               InlineKeyboardMarkup(inline_keyboard=rows))
-
-
-async def send_stars_invoice(ev, uid, stars: int):
-    u = await get_user(uid)
-    lang = u["lang"]
-    if not 1 <= stars <= STAR_MAX:
-        return await alert(ev, T(lang, "stars_range", mx=STAR_MAX))
-    chat_id = ev.message.chat.id if isinstance(ev, CallbackQuery) else ev.chat.id
-    try:
-        await bot.send_invoice(
-            chat_id, title=T(lang, "stars_inv_title"),
-            description=T(lang, "stars_inv_desc", a=stars_usd(stars)),
-            payload=f"stars:{uid}:{stars}", provider_token="", currency="XTR",
-            prices=[LabeledPrice(label=f"{stars_usd(stars)} $", amount=stars)])
-    except Exception:
-        logging.exception("send_invoice failed")
-        return await alert(ev, T(lang, "dep_err"))
-    if isinstance(ev, CallbackQuery):
-        await ev.answer()
-
-
-async def credit_stars(uid, stars, charge_id) -> int | None:
-    """Зачисляет оплату звёздами. Идемпотентно по charge_id. None — уже зачислено."""
-    cents = stars * STAR_C
-    async with pool.acquire() as conn, conn.transaction():
-        ins = await conn.execute(
-            "INSERT INTO star_payments(charge_id, user_id, stars, amount) VALUES($1,$2,$3,$4) "
-            "ON CONFLICT DO NOTHING", charge_id, uid, stars, cents)
-        if ins != "INSERT 0 1":
-            return None
-        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", cents, uid)
-        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'deposit',$2)",
-                           uid, cents)
-    return cents
-
-
-def parse_stars_payload(payload: str):
-    mt = re.fullmatch(r"stars:(\d+):(\d+)", payload or "")
-    return (int(mt.group(1)), int(mt.group(2))) if mt else None
-
-
-@dp.callback_query(F.data.startswith("ds:"))
-async def cb_stars(c: CallbackQuery):
-    try:
-        n = int(c.data[3:])
-    except ValueError:
-        return await c.answer()
-    await send_stars_invoice(c, c.from_user.id, n)
+@dp.callback_query(F.data.in_({"demo:dep", "demo:wd"}))
+async def demo_money(c: CallbackQuery):
+    u = await get_user(c.from_user.id)
+    await c.answer(T(u["lang"], "demo_alert"), show_alert=True)
 
 
 @dp.message(F.chat.type == "private",
-            F.text.regexp(r"(?i)^(звезды|звёзды|stars)\s+\d+$"))
-async def text_stars(m: Message):
-    await send_stars_invoice(m, m.from_user.id, int(re.search(r"\d+", m.text).group()))
-
-
-@dp.pre_checkout_query()
-async def pre_checkout(q: PreCheckoutQuery):
-    p = parse_stars_payload(q.invoice_payload)
-    ok = (q.currency == "XTR" and p is not None and p[0] == q.from_user.id
-          and 1 <= q.total_amount <= STAR_MAX and p[1] == q.total_amount)
-    await q.answer(ok=ok, error_message=None if ok else "Invalid payment")
-
-
-@dp.message(F.successful_payment)
-async def on_stars_paid(m: Message):
-    sp = m.successful_payment
-    p = parse_stars_payload(sp.invoice_payload)
-    if sp.currency != "XTR" or p is None or p[0] != m.from_user.id:
-        return logging.warning("unexpected payment: %s", sp)
-    uid = m.from_user.id
-    cents = await credit_stars(uid, sp.total_amount, sp.telegram_payment_charge_id)
-    if cents is None:
-        return
-    u = await get_user(uid)
-    await m.answer(T(u["lang"], "dep_ok", a=fmt(cents), bal=fmt(u["balance"])))
-
-
-async def start_deposit(ev, uid, usd: float):
-    u = await get_user(uid)
-    lang = u["lang"]
-    if not CP_TOKEN:
-        return await alert(ev, T(lang, "soon"))
-    if not MIN_DEP <= usd <= MAX_DEP:
-        return await alert(ev, T(lang, "dep_range", lo=MIN_DEP, hi=MAX_DEP))
-    cents = round(usd * 100)
-    try:
-        inv = await cp_call("createInvoice", {
-            "currency_type": "fiat", "fiat": "USD", "amount": f"{usd:.2f}",
-            "description": "Balance top-up", "payload": str(uid),
-            "expires_in": 3600, "allow_comments": False, "allow_anonymous": True})
-        await pool.execute("INSERT INTO invoices(invoice_id, user_id, amount) "
-                           "VALUES($1,$2,$3)", inv["invoice_id"], uid, cents)
-    except Exception:
-        logging.exception("createInvoice failed")
-        return await alert(ev, T(lang, "dep_err"))
-    url = inv.get("bot_invoice_url") or inv.get("pay_url")
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=T(lang, "pay_btn"), url=url)],
-        [ib(T(lang, "check_btn"), f"chk:{inv['invoice_id']}")],
-        [ib(T(lang, "back"), "m:wallet")]])
-    await show(ev, T(lang, "dep_invoice", a=fmt(cents)), kb)
-
-
-async def settle(invoice_id: int, inv: dict = None) -> bool:
-    """Зачисляет оплаченный счёт. Статус всегда сверяется с API Crypto Pay
-    нашим токеном, поэтому подделать вебхук нельзя. Идемпотентно."""
-    row = await pool.fetchrow(
-        "SELECT user_id, amount, status FROM invoices WHERE invoice_id=$1", invoice_id)
-    if not row or row["status"] != "pending":
-        return False
-    if inv is None:
-        items = cp_items(await cp_call("getInvoices", {"invoice_ids": str(invoice_id)}))
-        inv = next((i for i in items if i.get("invoice_id") == invoice_id), None)
-    if not inv:
-        return False
-    if inv.get("status") == "expired":
-        await pool.execute("UPDATE invoices SET status='expired' "
-                           "WHERE invoice_id=$1 AND status='pending'", invoice_id)
-        return False
-    if inv.get("status") != "paid":
-        return False
-    uid, cents = row["user_id"], row["amount"]       # сумму берём из нашей БД
-    async with pool.acquire() as conn, conn.transaction():
-        r = await conn.execute("UPDATE invoices SET status='paid', paid_at=now() "
-                               "WHERE invoice_id=$1 AND status='pending'", invoice_id)
-        if r != "UPDATE 1":
-            return False
-        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", cents, uid)
-        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'deposit',$2)",
-                           uid, cents)
-    u = await get_user(uid)
-    try:
-        await bot.send_message(uid, T(u["lang"], "dep_ok", a=fmt(cents), bal=fmt(u["balance"])))
-    except Exception:
-        logging.exception("deposit notify failed")
-    return True
-
-
-async def cp_poll_loop():
-    """Запасной вариант на случай пропущенного вебхука."""
-    while True:
-        await asyncio.sleep(30)
-        try:
-            rows = await pool.fetch("SELECT invoice_id FROM invoices WHERE status='pending' "
-                                    "AND created > now() - interval '3 days'")
-            if not rows:
-                continue
-            ids = ",".join(str(r["invoice_id"]) for r in rows)
-            items = cp_items(await cp_call("getInvoices", {"invoice_ids": ids, "count": 1000}))
-            for inv in items:
-                if inv.get("status") in ("paid", "expired"):
-                    await settle(inv["invoice_id"], inv)
-        except Exception:
-            logging.exception("cp poll")
-
-
-async def cp_webhook(request: web.Request):
-    try:
-        data = await request.json()
-        if data.get("update_type") == "invoice_paid":
-            await settle(int((data.get("payload") or {})["invoice_id"]))
-    except Exception:
-        logging.exception("cp webhook")
-    return web.Response(text="ok")
-
-
-@dp.callback_query(F.data.startswith("d:"))
-async def cb_deposit(c: CallbackQuery):
-    await start_deposit(c, c.from_user.id, float(c.data[2:]))
-
-
-@dp.message(F.chat.type == "private", F.text.regexp(r"(?i)^(пополнить|deposit)$"))
-async def text_deposit_menu(m: Message):
-    await screen_deposit(m, m.from_user.id)
-
-
-@dp.message(F.chat.type == "private", F.text.regexp(r"(?i)^(пополнить|deposit)\s+\d+([.,]\d{1,2})?$"))
-async def text_deposit(m: Message):
-    await start_deposit(m, m.from_user.id, float(NUM.search(m.text).group(1).replace(",", ".")))
-
-
-@dp.callback_query(F.data.startswith("chk:"))
-async def cb_check(c: CallbackQuery):
-    uid = c.from_user.id
-    inv_id = int(c.data[4:])
-    u = await get_user(uid)
-    lang = u["lang"]
-    row = await pool.fetchrow("SELECT user_id, status FROM invoices WHERE invoice_id=$1", inv_id)
-    if not row or row["user_id"] != uid:
-        return await c.answer()
-    if row["status"] == "paid":
-        return await c.answer(T(lang, "dep_done"), show_alert=True)
-    try:
-        ok = await settle(inv_id)
-    except Exception:
-        logging.exception("check failed")
-        return await c.answer(T(lang, "dep_err"), show_alert=True)
-    if ok:
-        await c.answer()
-    else:
-        await c.answer(T(lang, "dep_wait"), show_alert=True)
-
-
-@dp.message(Command("cpurl"))
-async def cpurl(m: Message):
-    """Админ: адрес вебхука для настроек Crypto Pay."""
-    if m.from_user.id == ADMIN_ID:
-        await m.answer(f"{BASE_URL}/cryptopay/{CP_SECRET}", parse_mode=None)
+            F.text.regexp(r"(?i)^(пополнить|deposit|вывести|вывод|withdraw)(\s|$)"))
+async def demo_money_text(m: Message):
+    u = await get_user(m.from_user.id)
+    await m.answer(T(u["lang"], "demo_alert"))
 
 
 # ---------- служебные команды (админ) ----------
@@ -2805,7 +2551,8 @@ async def keepalive_loop():
 
 async def on_startup(app: web.Application):
     global pool, http
-    pool = await asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=5,
+    pool = await asyncpg.create_pool(DATABASE_URL, min_size=0, max_size=5,
+                                     max_inactive_connection_lifetime=60,
                                      statement_cache_size=0)
     await pool.execute(SCHEMA)
     http = aiohttp.ClientSession()
@@ -2817,8 +2564,6 @@ async def on_startup(app: web.Application):
     app["backup_task"] = asyncio.create_task(backup_loop())
     app["keepalive_task"] = asyncio.create_task(keepalive_loop())
     app["live_task"] = asyncio.create_task(live_loop())
-    if CP_TOKEN:
-        app["cp_task"] = asyncio.create_task(cp_poll_loop())
 
 
 async def on_shutdown(app: web.Application):
@@ -2835,7 +2580,7 @@ async def on_shutdown(app: web.Application):
 def main():
     app = web.Application()
     app.router.add_get("/", lambda r: web.Response(text="ok"))   # health check
-    app.router.add_post(f"/cryptopay/{CP_SECRET}", cp_webhook)
+    app.router.add_get("/checkimg/{cents}.jpg", check_image_handler)
     SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=SECRET).register(
         app, path=WEBHOOK_PATH)
     setup_application(app, dp, bot=bot)
