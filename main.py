@@ -158,7 +158,7 @@ TXT = {
         "ck_used": "Вы уже активировали этот чек", "ck_gone": "Чек недействителен или закончился",
         "ck_own": "Нельзя активировать свой чек",
         "ck_creator_note": "🧾 Ваш чек активирован ({u}/{n}).",
-        "ck_msg": "🧾 Чек на {a} $. Нажмите кнопку, чтобы получить.",
+        "ck_msg": "🧾 Чек на {a} $ на игровой баланс. Нажмите кнопку, чтобы получить.",
         "ck_get": "Получить {a} $", "ck_inline_none": "Нет активных чеков — создайте в боте",
         "top_choose": "🏆 Выберите категорию топа",
         "top_players": "Топ игроков", "top_chats": "Топ чатов",
@@ -337,8 +337,8 @@ TXT = {
         "ck_used": "You have already activated this check", "ck_gone": "Check is invalid or used up",
         "ck_own": "You can't activate your own check",
         "ck_creator_note": "🧾 Your check was activated ({u}/{n}).",
-        "ck_msg": "🧾 Check for {a} $. Press the button to receive.",
-        "ck_get": "Get {a} $", "ck_inline_none": "No active checks — create one in the bot",
+        "ck_msg": "🧾 Check for ${a} of game balance. Press the button to receive.",
+        "ck_get": "Get ${a}", "ck_inline_none": "No active checks — create one in the bot",
         "top_choose": "🏆 Choose a top category",
         "top_players": "Top players", "top_chats": "Top chats",
         "p_all": "All time", "p_today": "Today", "p_yday": "Yesterday",
@@ -1552,12 +1552,11 @@ def check_png(cents: int, n: int = 1) -> bytes:
         cube(x, y, r, "#6a43d6", "#452a9c", "#553399")
     cube(880, 120, 76, "#d9c8ff", "#8f63f0", "#b194ff")
     d.text((60, 62), f"x {n}", font=f(46), fill="white", anchor="lm")
-    amount = fmt(cents)
+    amount = "$" + fmt(cents)
     size = 210
     while d.textlength(amount, font=f(size)) > 640:
         size -= 10
     d.text((55, 300), amount, font=f(size), fill="white", anchor="lm", stroke_width=4, stroke_fill="white")
-    d.text((65 + d.textlength(amount, font=f(size)), 340), "DC", font=f(52), fill="#d9c8ff", anchor="lm")
     d.text((60, 495), "DARKCUBE CASINO", font=f(38), fill="#d9c8ff", anchor="lm")
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=92)
@@ -1594,7 +1593,7 @@ async def inline_checks(q: InlineQuery):
         url = f"{BASE_URL}/checkimg/{r['amount']}_{r['total']}.jpg"
         results.append(InlineQueryResultPhoto(
             id=r["code"], photo_url=url, thumbnail_url=url, photo_width=1000, photo_height=560,
-            caption=T(lang, "ck_msg", a=fmt(r["amount"])) + "\n🧪 demo", parse_mode=None,
+            caption=T(lang, "ck_msg", a=fmt(r["amount"])), parse_mode=None,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
                 text=T(lang, "ck_get", a=fmt(r["amount"])), url=await check_link(r["code"]))]])))
     button = InlineQueryResultsButton(text=T(lang, "ck_create"), start_parameter="checks")
