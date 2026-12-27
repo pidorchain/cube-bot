@@ -1468,7 +1468,7 @@ async def finish_check(ev, uid, n):
     kb = InlineKeyboardMarkup(inline_keyboard=await check_kb(
         lang, code, [ib(T(lang, "ck_mine"), "ck:list")]))
     msg = ev.message if isinstance(ev, CallbackQuery) else ev
-    await msg.answer_photo(BufferedInputFile(check_png(amount), "check.jpg"),
+    await msg.answer_photo(BufferedInputFile(check_png(amount, n), "check.jpg"),
                            caption=T(lang, "ck_done", a=fmt(amount), n=n, tot=fmt(amount * n), link=link),
                            reply_markup=kb)
     if isinstance(ev, CallbackQuery):
@@ -1533,26 +1533,42 @@ async def check_input(m: Message):
 
 
 @lru_cache(maxsize=256)
-def check_png(cents: int) -> bytes:
-    """Картинка чека (JPEG), крупная сумма и пометка DEMO."""
-    img = Image.new("RGB", (800, 500), "#10233f")
+def check_png(cents: int, n: int = 1) -> bytes:
+    """Картинка чека: крупная сумма, число активаций, куб DarkCube."""
+    W, H = 1000, 560
+    ramp = Image.linear_gradient("L").resize((W, H))
+    img = Image.composite(Image.new("RGB", (W, H), "#160b33"), Image.new("RGB", (W, H), "#5b2bd1"), ramp)
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((30, 30, 770, 470), 36, fill="#1b6ef3")
-    d.ellipse((560, -60, 860, 240), fill="#3385ff")
     f = lambda size: ImageFont.load_default(size=size)
-    d.text((400, 110), "DEMO CHECK", font=f(46), fill="#cfe0ff", anchor="mm")
-    d.text((400, 260), f"${fmt(cents)}", font=f(130), fill="white", anchor="mm")
-    d.text((400, 400), "virtual money - no cash value", font=f(30), fill="#cfe0ff", anchor="mm")
+
+    def cube(x, y, r, top, left, right):
+        h = r // 2
+        d.polygon([(x, y - r), (x + r, y - h), (x, y), (x - r, y - h)], fill=top)
+        d.polygon([(x - r, y - h), (x, y), (x, y + r), (x - r, y + h)], fill=left)
+        d.polygon([(x + r, y - h), (x, y), (x, y + r), (x + r, y + h)], fill=right)
+
+    for x, y, r in ((690, 90, 30), (800, 250, 44), (920, 380, 28), (720, 440, 22)):
+        cube(x, y, r, "#6a43d6", "#452a9c", "#553399")
+    cube(880, 120, 76, "#d9c8ff", "#8f63f0", "#b194ff")
+    d.text((60, 62), f"x {n}", font=f(46), fill="white", anchor="lm")
+    amount = fmt(cents)
+    size = 210
+    while d.textlength(amount, font=f(size)) > 640:
+        size -= 10
+    d.text((55, 300), amount, font=f(size), fill="white", anchor="lm", stroke_width=4, stroke_fill="white")
+    d.text((65 + d.textlength(amount, font=f(size)), 340), "DC", font=f(52), fill="#d9c8ff", anchor="lm")
+    d.text((60, 495), "DARKCUBE CASINO", font=f(38), fill="#d9c8ff", anchor="lm")
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=90)
+    img.save(buf, "JPEG", quality=92)
     return buf.getvalue()
 
 
 async def check_image_handler(request: web.Request):
-    v = request.match_info["cents"]
-    if not (v.isdigit() and len(v) <= 6 and CHECK_MIN_C <= int(v) <= CHECK_MAX_C):
+    v, n = request.match_info["cents"], request.match_info["n"]
+    if not (v.isdigit() and n.isdigit() and len(v) <= 6 and len(n) <= 4
+            and CHECK_MIN_C <= int(v) <= CHECK_MAX_C and 1 <= int(n) <= CHECK_MAX_N):
         raise web.HTTPNotFound()
-    return web.Response(body=check_png(int(v)), content_type="image/jpeg")
+    return web.Response(body=check_png(int(v), int(n)), content_type="image/jpeg")
 
 
 async def check_kb(lang, code, back):
@@ -1569,15 +1585,15 @@ async def inline_checks(q: InlineQuery):
     """@бот в любом чате -> ваши активные чеки картинками (нужен /setinline)."""
     uid = q.from_user.id
     lang = (await get_user(uid))["lang"]
-    rows = await pool.fetch("SELECT code, amount FROM checks WHERE creator=$1 AND status='active' "
+    rows = await pool.fetch("SELECT code, amount, total FROM checks WHERE creator=$1 AND status='active' "
                             "AND ($2 = '' OR code=$2) ORDER BY created DESC LIMIT 20",
                             uid, q.query.strip())
     results = []
     for r in rows:
-        url = f"{BASE_URL}/checkimg/{r['amount']}.jpg"
+        url = f"{BASE_URL}/checkimg/{r['amount']}_{r['total']}.jpg"
         results.append(InlineQueryResultPhoto(
-            id=r["code"], photo_url=url, thumbnail_url=url, photo_width=800, photo_height=500,
-            caption=T(lang, "ck_msg", a=fmt(r["amount"])), parse_mode=None,
+            id=r["code"], photo_url=url, thumbnail_url=url, photo_width=1000, photo_height=560,
+            caption=T(lang, "ck_msg", a=fmt(r["amount"])) + "\n🧪 demo", parse_mode=None,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
                 text=T(lang, "ck_get", a=fmt(r["amount"])), url=await check_link(r["code"]))]])))
     button = InlineQueryResultsButton(text=T(lang, "ck_create"), start_parameter="checks")
@@ -2580,7 +2596,7 @@ async def on_shutdown(app: web.Application):
 def main():
     app = web.Application()
     app.router.add_get("/", lambda r: web.Response(text="ok"))   # health check
-    app.router.add_get("/checkimg/{cents}.jpg", check_image_handler)
+    app.router.add_get("/checkimg/{cents}_{n}.jpg", check_image_handler)
     SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=SECRET).register(
         app, path=WEBHOOK_PATH)
     setup_application(app, dp, bot=bot)
