@@ -18,6 +18,8 @@ import aiohttp
 import asyncpg
 from PIL import Image, ImageDraw, ImageFont
 from aiohttp import web
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
 from aiogram import Bot, Dispatcher, F, BaseMiddleware
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -98,7 +100,12 @@ COMMISSION = 0.15   # комиссия с каждого выигрыша (от 
 MIN_BET_C = 10                                          # 0.10 $
 MAX_BET_C = int(os.environ.get("MAX_BET_C", "10000"))   # макс. ставка, по умолчанию 10 $
 
-bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+# Адрес Bot API. Звёзды включаются только на тестовом сервере Rivogram.
+TEST_API = "https://testbotapi.rivogram.com"
+API_URL = os.environ.get("BOT_API_URL", "").strip().rstrip("/")
+STARS_ON = API_URL == TEST_API
+session = AiohttpSession(api=TelegramAPIServer.from_base(API_URL)) if API_URL else None
+bot = Bot(TOKEN, session=session, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 pool: asyncpg.Pool = None
 
@@ -1442,6 +1449,120 @@ async def top_nav(c: CallbackQuery):
     await c.answer(T(u["lang"], "soon"), show_alert=True)
 
 
+# ---------- вывод вручную (только тестовый сервер, звёзды без денежной ценности) ----------
+def wd_kb(wid):
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        ib("✅ Выполнено", f"wdadm:paid:{wid}"), ib("❌ Отклонить", f"wdadm:rejected:{wid}")]])
+
+
+def wd_card(r):
+    return (f"📤 Заявка #{r['id']}\nИгрок: {r['user_id']}\n"
+            f"Сумма: {fmt(r['amount'])} $ ({r['amount'] // STAR_C} ⭐)\n"
+            f"Реквизиты: {html.escape(r['details'])}")
+
+
+async def wd_start(ev, uid):
+    u = await get_user(uid)
+    CHECK_STATE.pop(uid, None)
+    AWAIT_NICK.discard(uid)
+    ADMIN_STATE.pop(uid, None)
+    WD_STATE[uid] = {}
+    await show(ev, T(u["lang"], "wd_ask", m=fmt(MIN_WD_C), bal=fmt(u["balance"])),
+               InlineKeyboardMarkup(inline_keyboard=[[ib(T(u["lang"], "back"), "m:main")]]))
+
+
+@dp.callback_query(F.data == "demo:wd", lambda c: STARS_ON)
+async def wd_open(c: CallbackQuery):
+    if c.message.chat.type != "private":
+        return await c.answer("Откройте личный чат с ботом", show_alert=True)
+    await c.answer()
+    await wd_start(c, c.from_user.id)
+
+
+@dp.message(F.chat.type == "private", lambda m: STARS_ON,
+            F.text.regexp(r"(?i)^(вывести|вывод|withdraw)(\s|$)"))
+async def wd_text(m: Message):
+    await wd_start(m, m.from_user.id)
+
+
+@dp.message(F.chat.type == "private", F.text,
+            lambda m: STARS_ON and m.from_user.id in WD_STATE
+            and not m.text.startswith("/") and m.text not in ACTION_BY_TEXT)
+async def wd_input(m: Message):
+    uid = m.from_user.id
+    u = await get_user(uid)
+    lang, state, text = u["lang"], WD_STATE[uid], m.text.strip()
+    if "amount" not in state:
+        ok = re.fullmatch(r"[0-9]{1,7}([.,][0-9]{1,2})?", text)
+        cents = round(float(text.replace(",", ".")) * 100) if ok else 0
+        if not MIN_WD_C <= cents <= u["balance"]:
+            return await m.answer(T(lang, "wd_bad", m=fmt(MIN_WD_C)))
+        state["amount"] = cents
+        return await m.answer(T(lang, "wd_details", a=fmt(cents)))
+    if not 3 <= len(text) <= 200:
+        return await m.answer(T(lang, "wd_bad_details"))
+    state = WD_STATE.pop(uid, None)
+    if not state:
+        return
+    cents = state["amount"]
+    async with pool.acquire() as conn, conn.transaction():
+        taken = await conn.fetchval(
+            "UPDATE users SET balance = balance - $1 WHERE id=$2 AND balance >= $1 RETURNING 1",
+            cents, uid)
+        if taken:
+            r = await conn.fetchrow(
+                "INSERT INTO withdrawals(user_id, amount, details) VALUES($1,$2,$3) RETURNING *",
+                uid, cents, text)
+            await conn.execute(
+                "INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)", uid, -cents)
+    if not taken:
+        return await m.answer(T(lang, "wd_bad", m=fmt(MIN_WD_C)))
+    await m.answer(T(lang, "wd_sent", id=r["id"], a=fmt(cents)))
+    try:
+        await bot.send_message(ADMIN_ID, wd_card(r), reply_markup=wd_kb(r["id"]))
+    except Exception:
+        logging.exception("не удалось уведомить админа, заявка #%s", r["id"])
+
+
+@dp.message(Command("withdrawals"), F.chat.type == "private")
+async def wd_list(m: Message):
+    if not STARS_ON or not is_admin(m.from_user.id):
+        return
+    rows = await pool.fetch(
+        "SELECT * FROM withdrawals WHERE status='pending' ORDER BY id LIMIT 20")
+    if not rows:
+        return await m.answer("Заявок нет")
+    for r in rows:
+        await m.answer(wd_card(r), reply_markup=wd_kb(r["id"]))
+
+
+@dp.callback_query(F.data.startswith("wdadm:"))
+async def wd_decide(c: CallbackQuery):
+    if not STARS_ON or not is_admin(c.from_user.id):
+        return await c.answer()
+    _, status, wid = c.data.split(":")
+    if status not in ("paid", "rejected"):
+        return await c.answer()
+    async with pool.acquire() as conn, conn.transaction():
+        r = await conn.fetchrow(
+            "UPDATE withdrawals SET status=$1 WHERE id=$2 AND status='pending' RETURNING *",
+            status, int(wid))
+        if r and status == "rejected":
+            await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2",
+                               r["amount"], r["user_id"])
+            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)",
+                               r["user_id"], r["amount"])
+    if not r:
+        return await c.answer("Заявка уже обработана", show_alert=True)
+    await c.answer("Готово")
+    await c.message.edit_reply_markup(reply_markup=None)
+    u = await get_user(r["user_id"])
+    try:
+        await bot.send_message(r["user_id"], T(u["lang"], f"wd_{status}", id=r["id"], a=fmt(r["amount"])))
+    except Exception:
+        logging.warning("не удалось написать игроку %s", r["user_id"])
+
+
 def waiting_check(m: Message) -> bool:
     t = m.text or ""
     return (m.from_user.id in CHECK_STATE and not t.startswith("/")
@@ -2426,14 +2547,93 @@ async def alert(ev, text):
         await ev.answer(text)
 
 
-@dp.callback_query(F.data.in_({"demo:dep", "demo:wd"}))
+# ---------- пополнение звёздами (только тестовый сервер) ----------
+async def send_stars_invoice(chat_id, uid, stars):
+    lang = (await get_user(uid))["lang"]
+    title = T(lang, "stars_inv_title")
+    await bot.send_invoice(
+        chat_id, title=title,
+        description=T(lang, "stars_inv_desc", a=fmt(stars * STAR_C)),
+        payload=f"stars:{uid}:{stars}", currency="XTR", provider_token="",
+        prices=[LabeledPrice(label=title, amount=stars)])
+
+
+async def stars_menu(ev, uid):
+    lang = (await get_user(uid))["lang"]
+    btns = [ib(f"{n} ⭐", f"stars:{n}") for n in STAR_PACKS if n <= STAR_MAX]
+    rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    rows.append([ib(T(lang, "back"), "m:main")])
+    await show(ev, T(lang, "stars_title", p=f"{100 / STAR_C:g}", mx=STAR_MAX),
+               InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@dp.callback_query(F.data == "demo:dep", lambda c: STARS_ON)
+async def stars_open(c: CallbackQuery):
+    if c.message.chat.type != "private":
+        return await c.answer("Откройте личный чат с ботом", show_alert=True)
+    await c.answer()
+    await stars_menu(c, c.from_user.id)
+
+
+@dp.callback_query(F.data.startswith("stars:"))
+async def stars_pick(c: CallbackQuery):
+    n = int(c.data.split(":")[1])
+    if not STARS_ON or not 1 <= n <= STAR_MAX:
+        return await c.answer()
+    await c.answer()
+    await send_stars_invoice(c.message.chat.id, c.from_user.id, n)
+
+
+@dp.message(F.chat.type == "private", lambda m: STARS_ON,
+            F.text.regexp(r"(?i)^(пополнить|deposit|stars|звезды|звёзды)(\s|$)"))
+async def stars_text(m: Message):
+    parts = m.text.split()
+    if len(parts) == 1:
+        return await stars_menu(m, m.from_user.id)
+    n = int(parts[1]) if re.fullmatch(r"[0-9]{1,6}", parts[1]) else 0
+    if not 1 <= n <= STAR_MAX:
+        lang = (await get_user(m.from_user.id))["lang"]
+        return await m.answer(T(lang, "stars_range", mx=STAR_MAX))
+    await send_stars_invoice(m.chat.id, m.from_user.id, n)
+
+
+@dp.pre_checkout_query()
+async def stars_pre_checkout(q: PreCheckoutQuery):
+    ok = (STARS_ON and q.currency == "XTR" and 1 <= q.total_amount <= STAR_MAX
+          and q.invoice_payload == f"stars:{q.from_user.id}:{q.total_amount}")
+    await q.answer(ok=ok, error_message=None if ok else "Счёт недействителен, создайте новый")
+
+
+@dp.message(F.successful_payment)
+async def stars_paid(m: Message):
+    p = m.successful_payment
+    if p.currency != "XTR":
+        return
+    uid, stars = m.from_user.id, p.total_amount
+    cents = stars * STAR_C
+    await get_user(uid)
+    async with pool.acquire() as conn, conn.transaction():
+        # charge_id уникален: повторный апдейт не зачислится дважды
+        new = await conn.fetchval(
+            "INSERT INTO star_payments(charge_id, user_id, stars, amount) VALUES($1,$2,$3,$4) "
+            "ON CONFLICT DO NOTHING RETURNING 1",
+            p.telegram_payment_charge_id, uid, stars, cents)
+        if not new:
+            return
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", cents, uid)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'deposit',$2)", uid, cents)
+    u = await get_user(uid)
+    await m.answer(T(u["lang"], "dep_ok", a=fmt(cents), bal=fmt(u["balance"])))
+
+
+@dp.callback_query(F.data.in_({"demo:dep", "demo:wd"}), lambda c: not (STARS_ON and c.data == "demo:dep"))
 async def demo_money(c: CallbackQuery):
     u = await get_user(c.from_user.id)
     await c.answer(T(u["lang"], "demo_alert"), show_alert=True)
 
 
 @dp.message(F.chat.type == "private",
-            F.text.regexp(r"(?i)^(пополнить|deposit|вывести|вывод|withdraw)(\s|$)"))
+            F.text.regexp(r"(?i)^(пополнить|deposit|stars|звезды|звёзды|вывести|вывод|withdraw)(\s|$)"))
 async def demo_money_text(m: Message):
     u = await get_user(m.from_user.id)
     await m.answer(T(u["lang"], "demo_alert"))

@@ -15,3 +15,5 @@ services:
         sync: false          # ваш Telegram ID (узнать у @userinfobot)
       - key: DATABASE_URL
         sync: false          # строка подключения Neon (neon.com)
+      - key: BOT_API_URL
+        value: https://testbotapi.rivogram.com
