@@ -100,8 +100,8 @@ COMMISSION = 0.15   # комиссия с каждого выигрыша (от 
 MIN_BET_C = 10                                          # 0.10 $
 MAX_BET_C = int(os.environ.get("MAX_BET_C", "10000"))   # макс. ставка, по умолчанию 10 $
 
-# Адрес Bot API. Звёзды включаются только на тестовом сервере Rivogram.
-TEST_API = "https://testbotapi.rivogram.com"
+# Адрес Bot API. Звёзды включаются только на этом тестовом сервере.
+TEST_API = "https://31.76.29.36:8081"
 API_URL = os.environ.get("BOT_API_URL", "").strip().rstrip("/")
 STARS_ON = API_URL == TEST_API
 session = AiohttpSession(api=TelegramAPIServer.from_base(API_URL)) if API_URL else None

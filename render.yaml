@@ -16,4 +16,4 @@ services:
       - key: DATABASE_URL
         sync: false          # строка подключения Neon (neon.com)
       - key: BOT_API_URL
-        value: https://testbotapi.rivogram.com
+        value: https://31.76.29.36:8081
