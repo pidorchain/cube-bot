@@ -1704,6 +1704,7 @@ async def check_kb(lang, code, back):
 @dp.inline_query()
 async def inline_checks(q: InlineQuery):
     """@бот в любом чате -> ваши активные чеки картинками (нужен /setinline)."""
+    logging.info("INLINE от %s, запрос=%r", q.from_user.id, q.query)
     uid = q.from_user.id
     lang = (await get_user(uid))["lang"]
     rows = await pool.fetch("SELECT code, amount, total FROM checks WHERE creator=$1 AND status='active' "
