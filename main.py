@@ -2772,8 +2772,11 @@ async def on_startup(app: web.Application):
                                      statement_cache_size=0)
     await pool.execute(SCHEMA)
     http = aiohttp.ClientSession()
-    await bot.set_my_commands(COMMANDS["ru"])                      # по умолчанию
-    await bot.set_my_commands(COMMANDS["en"], language_code="en")
+    try:                                            # меню команд не критично для работы
+        await bot.set_my_commands(COMMANDS["ru"])                   # по умолчанию
+        await bot.set_my_commands(COMMANDS["en"], language_code="en")
+    except Exception as e:
+        logging.warning("set_my_commands не поддерживается: %s", e)
     await bot.set_webhook(f"{BASE_URL}{WEBHOOK_PATH}", secret_token=SECRET,
                           allowed_updates=dp.resolve_used_update_types())
     logging.info("Webhook set: %s%s", BASE_URL, WEBHOOK_PATH)
