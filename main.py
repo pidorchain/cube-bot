@@ -236,10 +236,10 @@ TXT = {
         "vb_none": "Пока нечего забирать — играйте!",
         "vb_got": "✅ Получено {a} $",
         "live_btn": "📡 Прямой эфир ставок",
-        "sub_text": "Чтобы пользоваться ботом, подпишитесь на наш официальный канал, "
+        "sub_text": "Чтобы пользоваться ботом, подпишитесь на наши каналы, "
                     "затем нажмите «Я подписался».",
         "sub_btn": "📢 Подписаться", "sub_check": "✅ Я подписался",
-        "sub_no": "Подписка не найдена. Подпишитесь на канал и нажмите кнопку ещё раз.",
+        "sub_no": "Подписка не найдена. Подпишитесь на все каналы и нажмите кнопку ещё раз.",
         "k_withdraw": "Вывод",
         "max_win": "Лимит выигрыша за одну ставку — {w} $. Для этого исхода максимальная "
                    "ставка на бросок — {b} $.",
@@ -415,10 +415,10 @@ TXT = {
         "vb_none": "Nothing to claim yet — keep playing!",
         "vb_got": "✅ Received {a} $",
         "live_btn": "📡 Live bets",
-        "sub_text": "To use the bot, subscribe to our official channel, "
+        "sub_text": "To use the bot, subscribe to our channels, "
                     "then tap \"I subscribed\".",
         "sub_btn": "📢 Subscribe", "sub_check": "✅ I subscribed",
-        "sub_no": "Subscription not found. Subscribe to the channel and tap the button again.",
+        "sub_no": "Subscription not found. Subscribe to all channels and tap the button again.",
         "k_withdraw": "Withdrawal",
         "max_win": "Max win per bet is {w} $. For this outcome the maximum stake per throw is {b} $.",
         "max_win_na": "This outcome is unavailable right now: the win would exceed the {w} $ limit.",
@@ -614,6 +614,26 @@ def fmt(cents: int) -> str:
 
 # ---------- база (деньги в центах) ----------
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS sub_channels(
+    chat_id BIGINT PRIMARY KEY,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings(
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS polls(
+    id BIGSERIAL PRIMARY KEY,
+    options TEXT NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE TABLE IF NOT EXISTS poll_votes(
+    poll_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    choice INT NOT NULL,
+    PRIMARY KEY (poll_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS users(
     id BIGINT PRIMARY KEY,
     balance BIGINT NOT NULL DEFAULT 0 CHECK (balance >= 0),
@@ -671,6 +691,7 @@ CREATE TABLE IF NOT EXISTS tx(
     created TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS tx_user_idx ON tx(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS tx_created_idx ON tx(created);
 CREATE TABLE IF NOT EXISTS checks(
     code TEXT PRIMARY KEY,
     creator BIGINT NOT NULL,
@@ -847,7 +868,7 @@ class OwnerGate(BaseMiddleware):
     """В группе кнопки жмёт только владелец меню и только игровые."""
     async def __call__(self, handler, event, data):
         m = event.message
-        if m is None or m.chat.type == "private":
+        if m is None or m.chat.type == "private" or (event.data or "").startswith("vote:"):
             return await handler(event, data)
         lang = (await get_user(event.from_user.id))["lang"]
         if not (event.data or "").startswith(("g:", "t:", "o:", "m:play")):
@@ -1824,6 +1845,10 @@ def admin_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [ib("➕ Выдать валюту", "adm:give"), ib("➖ Списать валюту", "adm:take")],
         [ib("🔎 Игрок по ID", "adm:info")],
+        [ib("📢 Каналы подписки", "subch:list")],
+        [ib("📨 Рассылка", "bc:new")],
+        [ib("📊 Статистика", "st:show"), ib("🏆 Турнир", "st:tour")],
+        [ib("🗳 Новое голосование", "poll:new"), ib("🏁 Завершить", "poll:end")],
     ])
 
 
@@ -1908,6 +1933,432 @@ def waiting_admin(m: Message) -> bool:
     t = m.text or ""
     return (is_admin(m.from_user.id) and m.from_user.id in ADMIN_STATE
             and not t.startswith("/") and t not in ACTION_BY_TEXT)
+
+
+# ---------- каналы обязательной подписки: управление ----------
+def waiting_channel(m: Message) -> bool:
+    return (is_admin(m.from_user.id) and ADMIN_STATE.get(m.from_user.id) == "sub"
+            and not (m.text or "").startswith("/") and (m.text or "") not in ACTION_BY_TEXT)
+
+
+async def channels_screen():
+    text = "📢 Каналы обязательной подписки\n\n"
+    text += ("\n".join(f"{i}. {c['title']} ({c['chat_id']})\n{c['url']}"
+                       for i, c in enumerate(CHANNELS, 1))
+             or "Список пуст, подписка не требуется.")
+    rows = [[ib(f"🗑 Удалить: {c['title'][:30]}", f"subch:del:{c['chat_id']}")] for c in CHANNELS]
+    rows.append([ib("➕ Добавить канал", "subch:add")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@dp.callback_query(F.data.startswith("subch:"))
+async def subch_nav(c: CallbackQuery):
+    uid = c.from_user.id
+    if not is_admin(uid) or c.message.chat.type != "private":
+        return await c.answer()
+    act = c.data.split(":")
+    ADMIN_STATE.pop(uid, None)
+    if act[1] == "add":
+        AWAIT_NICK.discard(uid)
+        CHECK_STATE.pop(uid, None)
+        ADMIN_STATE[uid] = "sub"
+        await c.answer()
+        return await c.message.answer(
+            "Сначала сделайте бота админом канала.\n\n"
+            "Потом отправьте @username канала или перешлите сюда любой пост из него.\n"
+            "Для закрытого канала можно так: -1001234567890 https://t.me/+ссылка",
+            parse_mode=None)
+    if act[1] == "del":
+        await pool.execute("DELETE FROM sub_channels WHERE chat_id=$1", int(act[2]))
+        await load_channels()
+    await c.answer()
+    text, kb = await channels_screen()
+    await c.message.answer(text, reply_markup=kb, parse_mode=None)
+
+
+@dp.message(F.chat.type == "private", waiting_channel)
+async def subch_input(m: Message):
+    parts = (m.text or "").split()
+    link = ""
+    origin = getattr(m.forward_origin, "chat", None)
+    if origin is not None and m.forward_origin.type == "channel":
+        ref = origin.id
+    elif parts:
+        ref = parts[0]
+        if "t.me/" in ref and "t.me/+" not in ref:
+            ref = "@" + ref.rstrip("/").split("/")[-1]
+        if ref.lstrip("-").isdigit():
+            ref = int(ref)
+        if len(parts) > 1 and parts[1].startswith("https://t.me/"):
+            link = parts[1]
+    else:
+        return await m.answer("Отправьте @username или перешлите пост из канала")
+    try:
+        chat = await bot.get_chat(ref)
+        me = await bot.get_chat_member(chat.id, bot.id)
+        if chat.type != "channel" or me.status not in ("administrator", "creator"):
+            return await m.answer("❌ Это должен быть канал, где бот назначен админом")
+        url = link or (f"https://t.me/{chat.username}" if chat.username else "")
+        if not url:
+            url = (await bot.create_chat_invite_link(chat.id)).invite_link
+    except Exception as e:
+        logging.warning("add channel failed: %s", e)
+        return await m.answer(
+            "❌ Не получилось. Проверьте, что бот админ канала и может приглашать по ссылке.")
+    await pool.execute(
+        "INSERT INTO sub_channels(chat_id, title, url) VALUES($1,$2,$3) "
+        "ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title, url=EXCLUDED.url",
+        chat.id, chat.title or str(chat.id), url)
+    await load_channels()
+    ADMIN_STATE.pop(m.from_user.id, None)
+    text, kb = await channels_screen()
+    await m.answer("✅ Канал добавлен\n\n" + text, reply_markup=kb, parse_mode=None)
+
+
+# ---------- рассылка ----------
+BC_DRAFT: dict = {}          # uid админа -> id сообщения, ждущего подтверждения
+BC_TASKS: set = set()        # держим ссылку, чтобы задачу не удалил сборщик мусора
+
+
+def waiting_broadcast(m: Message) -> bool:
+    return (is_admin(m.from_user.id) and ADMIN_STATE.get(m.from_user.id) == "bc"
+            and not (m.text or "").startswith("/") and (m.text or "") not in ACTION_BY_TEXT)
+
+
+@dp.message(F.chat.type == "private", waiting_broadcast)
+async def bc_input(m: Message):
+    uid = m.from_user.id
+    ADMIN_STATE.pop(uid, None)
+    BC_DRAFT[uid] = m.message_id
+    total = await pool.fetchval("SELECT count(*) FROM users")
+    await m.reply(
+        f"Разослать это сообщение? Получателей в базе: {total}",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [ib("✅ Отправить", "bc:send"), ib("❌ Отмена", "bc:cancel")]]))
+
+
+async def run_broadcast(admin_id: int, message_id: int):
+    ok = failed = 0
+    try:
+        rows = await pool.fetch("SELECT id FROM users")
+        for r in rows:
+            for _ in range(3):
+                try:
+                    await bot.copy_message(r["id"], admin_id, message_id)
+                    ok += 1
+                    break
+                except TelegramRetryAfter as e:
+                    await asyncio.sleep(e.retry_after + 1)
+                except Exception as e:
+                    logging.info("broadcast to %s failed: %s", r["id"], e)
+                    failed += 1
+                    break
+            else:
+                failed += 1
+            await asyncio.sleep(0.05)          # около 20 сообщений в секунду
+        await bot.send_message(admin_id, f"📨 Готово. Доставлено: {ok}, не доставлено: {failed}")
+    except Exception:
+        logging.exception("broadcast failed")
+        await bot.send_message(admin_id, f"❌ Рассылка прервана. Доставлено: {ok}")
+
+
+@dp.callback_query(F.data.startswith("bc:"))
+async def bc_nav(c: CallbackQuery):
+    uid = c.from_user.id
+    if not is_admin(uid) or c.message.chat.type != "private":
+        return await c.answer()
+    act = c.data[3:]
+    if act == "new":
+        if BC_TASKS:
+            return await c.answer("Предыдущая рассылка ещё идёт", show_alert=True)
+        AWAIT_NICK.discard(uid)
+        CHECK_STATE.pop(uid, None)
+        BC_DRAFT.pop(uid, None)
+        ADMIN_STATE[uid] = "bc"
+        await c.answer()
+        return await c.message.answer("Отправьте сообщение для рассылки: текст, фото или видео.")
+    message_id = BC_DRAFT.pop(uid, None)       # pop: двойное нажатие не отправит дважды
+    await c.answer()
+    await c.message.edit_reply_markup(reply_markup=None)
+    if act != "send" or message_id is None:
+        return await c.message.answer("Рассылка отменена")
+    if BC_TASKS:
+        return await c.message.answer("Предыдущая рассылка ещё идёт")
+    task = asyncio.create_task(run_broadcast(uid, message_id))
+    BC_TASKS.add(task)
+    task.add_done_callback(BC_TASKS.discard)
+    await c.message.answer("⏳ Рассылка началась, пришлю отчёт.")
+
+
+# ---------- голосование за чек ----------
+POLL_DRAFT: dict = {}            # uid админа -> варианты до подтверждения
+
+
+def parse_options(text: str):
+    """'0.1 50;1 5' -> [(центы, активации)] или None."""
+    res = []
+    for part in re.split(r"[;\n]", text.strip()):
+        mt = re.fullmatch(r"\s*(\d+(?:[.,]\d{1,2})?)\s+(\d+)\s*", part)
+        if not mt:
+            return None
+        cents, n = round(float(mt[1].replace(",", ".")) * 100), int(mt[2])
+        if not (CHECK_MIN_C <= cents <= CHECK_MAX_C and 1 <= n <= CHECK_MAX_N):
+            return None
+        res.append((cents, n))
+    return res if 2 <= len(res) <= 5 else None
+
+
+async def poll_kb(poll_id, options):
+    counts = dict(await pool.fetch(
+        "SELECT choice, count(*) FROM poll_votes WHERE poll_id=$1 GROUP BY choice", poll_id))
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [ib(f"{fmt(c)} $ × {n} чел. — {counts.get(i, 0)}", f"vote:{poll_id}:{i}")]
+        for i, (c, n) in enumerate(options)])
+
+
+async def send_to_chats(text, kb):
+    ok = failed = 0
+    for r in await pool.fetch("SELECT chat_id FROM chats WHERE active"):
+        for _ in range(3):
+            try:
+                await bot.send_message(r["chat_id"], text, reply_markup=kb, parse_mode=None)
+                ok += 1
+                break
+            except TelegramRetryAfter as e:
+                await asyncio.sleep(e.retry_after + 1)
+            except Exception as e:
+                logging.info("poll send to %s failed: %s", r["chat_id"], e)
+                failed += 1
+                break
+        else:
+            failed += 1
+        await asyncio.sleep(0.1)
+    return f"Чатов: отправлено {ok}, не отправлено {failed}"
+
+
+@dp.callback_query(F.data.startswith("vote:"))
+async def vote(c: CallbackQuery):
+    _, poll_id, choice = c.data.split(":")
+    poll_id, choice = int(poll_id), int(choice)
+    poll = await pool.fetchrow("SELECT options FROM polls WHERE id=$1 AND active", poll_id)
+    if not poll:
+        return await c.answer("Голосование уже завершено", show_alert=True)
+    res = await pool.execute(
+        "INSERT INTO poll_votes VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        poll_id, c.from_user.id, choice)
+    await c.answer("Голос принят" if res == "INSERT 0 1" else "Вы уже голосовали")
+    try:
+        await c.message.edit_reply_markup(
+            reply_markup=await poll_kb(poll_id, parse_options(poll["options"])))
+    except Exception:
+        pass                        # счётчики не изменились или Telegram ограничил правки
+
+
+def waiting_poll(m: Message) -> bool:
+    return (is_admin(m.from_user.id) and ADMIN_STATE.get(m.from_user.id) == "poll"
+            and not (m.text or "").startswith("/") and (m.text or "") not in ACTION_BY_TEXT)
+
+
+@dp.message(F.chat.type == "private", F.text, waiting_poll)
+async def poll_input(m: Message):
+    options = parse_options(m.text)
+    if not options:
+        return await m.answer("Нужно от 2 до 5 строк вида: сумма количество", parse_mode=None)
+    ADMIN_STATE.pop(m.from_user.id, None)
+    POLL_DRAFT[m.from_user.id] = m.text
+    preview = "\n".join(f"{fmt(c)} $ × {n} = {fmt(c * n)} $" for c, n in options)
+    await m.answer(preview, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [ib("✅ Разослать по чатам", "poll:send"), ib("❌ Отмена", "poll:cancel")]]))
+
+
+@dp.callback_query(F.data.startswith("poll:"))
+async def poll_nav(c: CallbackQuery):
+    uid = c.from_user.id
+    if not is_admin(uid) or c.message.chat.type != "private":
+        return await c.answer()
+    act = c.data[5:]
+    await c.answer()
+    say = c.message.answer
+    active = await pool.fetchrow("SELECT id, options FROM polls WHERE active")
+    if act == "new":
+        if active:
+            return await say("Сначала завершите текущее голосование")
+        AWAIT_NICK.discard(uid)
+        CHECK_STATE.pop(uid, None)
+        ADMIN_STATE[uid] = "poll"
+        return await say("Отправьте варианты, по одному в строке: сумма количество\n"
+                         "Например:\n0.1 50\n1 5", parse_mode=None)
+    if act in ("send", "cancel"):
+        text = POLL_DRAFT.pop(uid, None)
+        await c.message.edit_reply_markup(reply_markup=None)
+        if act == "cancel" or not text or active:
+            return await say("Отменено")
+        poll_id = await pool.fetchval("INSERT INTO polls(options) VALUES($1) RETURNING id", text)
+        report = await send_to_chats("🗳 Какой чек раздать? Голосуйте!",
+                                     await poll_kb(poll_id, parse_options(text)))
+        return await say(report)
+    if act == "end":
+        # атомарно закрываем: двойное нажатие не создаст два чека
+        row = await pool.fetchrow("UPDATE polls SET active=FALSE WHERE active RETURNING id, options")
+        if not row:
+            return await say("Активного голосования нет")
+        options = parse_options(row["options"])
+        counts = dict(await pool.fetch(
+            "SELECT choice, count(*) FROM poll_votes WHERE poll_id=$1 GROUP BY choice", row["id"]))
+        if not counts:
+            return await say("Голосование закрыто, голосов нет, чек не создан")
+        top = max(counts.values())
+        cents, n = options[secrets.choice([i for i, v in counts.items() if v == top])]
+        await get_user(uid)
+        code = await create_check(uid, cents, n)
+        if not code:
+            await pool.execute("UPDATE polls SET active=TRUE WHERE id=$1", row["id"])
+            return await say(f"Не хватает баланса: нужно {fmt(cents * n)} $. "
+                             "Выдайте себе через «Выдать валюту» и нажмите «Завершить» снова.")
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+            text=f"Получить {fmt(cents)} $", url=await check_link(code))]])
+        report = await send_to_chats(
+            f"🏁 Победил чек: {fmt(cents)} $ × {n} активаций. Кто успел, тот получил!", kb)
+        await say(report)
+
+
+# ---------- статистика и турнир недели (недели по UTC) ----------
+def week_start(back: int = 0):
+    now = datetime.now(timezone.utc)
+    monday = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=now.weekday())
+    return monday - timedelta(weeks=back)
+
+
+async def tour_top(start, end, limit):
+    return await pool.fetch(
+        "SELECT t.user_id, -SUM(t.amount) AS total, u.full_name, u.nick, u.name_mode "
+        "FROM tx t JOIN users u ON u.id = t.user_id "
+        "WHERE t.kind='bet' AND t.created >= $1 AND t.created < $2 AND t.user_id <> $3 "
+        "GROUP BY t.user_id, u.full_name, u.nick, u.name_mode "
+        "ORDER BY total DESC, t.user_id LIMIT $4", start, end, ADMIN_ID, limit)
+
+
+async def tour_prizes() -> list:
+    v = await pool.fetchval("SELECT value FROM settings WHERE key='tour_prizes'")
+    return [int(x) for x in v.split()] if v else []
+
+
+async def set_setting(conn, key, value):
+    await conn.execute("INSERT INTO settings VALUES($1,$2) "
+                       "ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value", key, value)
+
+
+async def tour_text(lang):
+    prizes = await tour_prizes()
+    rows = await tour_top(week_start(), week_start(-1), 10)
+    ru = lang == "ru"
+    head = "🏆 Турнир недели по обороту" if ru else "🏆 Weekly wagering tournament"
+    if prizes:
+        head += ("\nПризы: " if ru else "\nPrizes: ") + " / ".join(f"{fmt(p)} $" for p in prizes)
+        head += ("\nИтоги в понедельник после 00:00 UTC" if ru
+                 else "\nResults on Monday after 00:00 UTC")
+    else:
+        head += "\nПризы пока не назначены" if ru else "\nNo prizes set yet"
+    lines = [f"{i}. {html.escape(public_name(r, lang))}: {fmt(r['total'])} $"
+             for i, r in enumerate(rows, 1)]
+    return head + "\n\n" + ("\n".join(lines) or ("Пока нет ставок" if ru else "No bets yet"))
+
+
+@dp.message(Command("tour"))
+async def cmd_tour(m: Message):
+    u = await get_user(m.from_user.id)
+    await m.answer(await tour_text(u["lang"]))
+
+
+async def pay_tournament():
+    prizes = await tour_prizes()
+    if not prizes:
+        return
+    start, end = week_start(1), week_start()
+    async with pool.acquire() as conn, conn.transaction():
+        paid = await conn.fetchval(
+            "SELECT value FROM settings WHERE key='tour_week' FOR UPDATE")
+        if paid is None or paid >= start.date().isoformat():
+            return
+        winners = list(zip(await tour_top(start, end, len(prizes)), prizes))
+        for r, prize in winners:
+            await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2",
+                               prize, r["user_id"])
+            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'tournament',$2)",
+                               r["user_id"], prize)
+        await set_setting(conn, "tour_week", start.date().isoformat())
+    report = ["🏆 Турнир завершён"]
+    for place, (r, prize) in enumerate(winners, 1):
+        report.append(f"{place}. {r['user_id']}: +{fmt(prize)} $")
+        try:
+            await bot.send_message(r["user_id"],
+                                   f"🏆 Турнир недели: место {place}, приз {fmt(prize)} $")
+        except Exception as e:
+            logging.info("tournament notify failed: %s", e)
+    await bot.send_message(ADMIN_ID, "\n".join(report) if winners else "🏆 Неделя без участников")
+
+
+async def tour_loop():
+    while True:
+        try:
+            await pay_tournament()
+        except Exception:
+            logging.exception("tournament failed")
+        await asyncio.sleep(600)
+
+
+@dp.callback_query(F.data.startswith("st:"))
+async def stats_nav(c: CallbackQuery):
+    uid = c.from_user.id
+    if not is_admin(uid) or c.message.chat.type != "private":
+        return await c.answer()
+    await c.answer()
+    if c.data == "st:show":
+        now = datetime.now(timezone.utc)
+        day, week = now - timedelta(days=1), now - timedelta(days=7)
+        r = await pool.fetchrow(
+            "SELECT (SELECT count(*) FROM users) AS users, "
+            "(SELECT count(*) FROM users WHERE created >= $1) AS new1, "
+            "(SELECT count(*) FROM users WHERE created >= $2) AS new7, "
+            "(SELECT count(DISTINCT user_id) FROM tx WHERE kind='bet' AND created >= $1) AS act1, "
+            "(SELECT count(DISTINCT user_id) FROM tx WHERE kind='bet' AND created >= $2) AS act7, "
+            "(SELECT COALESCE(-SUM(amount),0)::bigint FROM tx WHERE kind='bet' AND created >= $1) AS turn1, "
+            "(SELECT COALESCE(SUM(balance),0)::bigint FROM users) AS bal, "
+            "(SELECT count(*) FROM chats WHERE active) AS chats", day, week)
+        return await c.message.answer(
+            f"📊 Статистика\n\nИгроков: {r['users']}\n"
+            f"Новых за 24 ч / 7 дней: {r['new1']} / {r['new7']}\n"
+            f"Играли за 24 ч / 7 дней: {r['act1']} / {r['act7']}\n"
+            f"Оборот за 24 ч: {fmt(r['turn1'])} $\n"
+            f"Баланс всех игроков: {fmt(r['bal'])} $\nЧатов: {r['chats']}",
+            reply_markup=admin_kb())
+    AWAIT_NICK.discard(uid)
+    CHECK_STATE.pop(uid, None)
+    ADMIN_STATE[uid] = "tour"
+    await c.message.answer(await tour_text("ru"))
+    await c.message.answer("Чтобы задать призы, отправьте суммы за 1, 2 и 3 место, например: 5 3 1\n"
+                           "Отключить турнир: 0", parse_mode=None)
+
+
+def waiting_tour(m: Message) -> bool:
+    return (is_admin(m.from_user.id) and ADMIN_STATE.get(m.from_user.id) == "tour"
+            and not (m.text or "").startswith("/") and (m.text or "") not in ACTION_BY_TEXT)
+
+
+@dp.message(F.chat.type == "private", F.text, waiting_tour)
+async def tour_input(m: Message):
+    parts = m.text.replace(",", ".").split()
+    if parts != ["0"] and not (len(parts) == 3 and all(
+            re.fullmatch(r"\d{1,4}(\.\d{1,2})?", p) and float(p) > 0 for p in parts)):
+        return await m.answer("Отправьте три суммы, например 5 3 1, или 0", parse_mode=None)
+    value = "" if parts == ["0"] else " ".join(str(round(float(p) * 100)) for p in parts)
+    async with pool.acquire() as conn, conn.transaction():
+        was_on = await conn.fetchval("SELECT value FROM settings WHERE key='tour_prizes'")
+        await set_setting(conn, "tour_prizes", value)
+        if not was_on:               # не платить за неделю, прошедшую до включения
+            await set_setting(conn, "tour_week", week_start(1).date().isoformat())
+    ADMIN_STATE.pop(m.from_user.id, None)
+    await m.answer("✅ Сохранено", reply_markup=admin_kb())
 
 
 @dp.message(F.chat.type == "private", F.text, waiting_admin)
@@ -2158,20 +2609,52 @@ SUB_OK: dict = {}              # uid -> до какого времени под�
 PENDING_START: dict = {}       # uid -> /start с реф. ссылкой, пришедший до подписки
 
 
-async def is_subscribed(uid: int) -> bool:
+CHANNELS: list = []            # кэш таблицы sub_channels
+
+
+async def load_channels():
+    CHANNELS[:] = await pool.fetch("SELECT chat_id, title, url FROM sub_channels ORDER BY title")
+    SUB_OK.clear()
+
+
+async def seed_channels():
+    """Один раз переносит канал из REQUIRED_CHANNEL в базу."""
+    if REQUIRED_CHANNEL and not await pool.fetchval("SELECT 1 FROM settings WHERE key='sub_seeded'"):
+        try:
+            chat = await bot.get_chat(REQUIRED_CHANNEL)
+            url = SUB_URL or (f"https://t.me/{chat.username}" if chat.username else "")
+            url = url or (await bot.create_chat_invite_link(chat.id)).invite_link
+            await pool.execute(
+                "INSERT INTO sub_channels(chat_id, title, url) VALUES($1,$2,$3) "
+                "ON CONFLICT DO NOTHING", chat.id, chat.title or str(chat.id), url)
+            await pool.execute("INSERT INTO settings VALUES('sub_seeded','1') ON CONFLICT DO NOTHING")
+        except Exception as e:
+            logging.warning("seed channel failed: %s", e)
+    await load_channels()
+
+
+async def missing_channels(uid: int) -> list:
+    """Каналы, на которые пользователь ещё не подписан."""
     if time.time() < SUB_OK.get(uid, 0):
-        return True
-    try:
-        mem = await bot.get_chat_member(REQUIRED_CHANNEL, uid)
-    except Exception as e:
-        # неверный канал / бот не админ: не блокируем всех, но пишем в лог
-        logging.warning("sub check failed (бот админ канала? REQUIRED_CHANNEL верный?): %s", e)
-        return True
-    ok = mem.status in ("member", "administrator", "creator") or (
-        mem.status == "restricted" and getattr(mem, "is_member", False))
-    if ok:
+        return []
+    missing = []
+    for ch in list(CHANNELS):
+        try:
+            mem = await bot.get_chat_member(ch["chat_id"], uid)
+        except Exception as e:
+            # бот потерял админку: не блокируем всех, но пишем в лог
+            logging.warning("sub check failed for %s: %s", ch["chat_id"], e)
+            continue
+        if not (mem.status in ("member", "administrator", "creator")
+                or (mem.status == "restricted" and getattr(mem, "is_member", False))):
+            missing.append(ch)
+    if not missing:
         SUB_OK[uid] = time.time() + 600
-    return ok
+    return missing
+
+
+async def is_subscribed(uid: int) -> bool:
+    return not await missing_channels(uid)
 
 
 async def gate_lang(user) -> str:
@@ -2182,9 +2665,8 @@ async def gate_lang(user) -> str:
 
 
 def gate_kb(lang):
-    rows = []
-    if SUB_URL:
-        rows.append([InlineKeyboardButton(text=T(lang, "sub_btn"), url=SUB_URL)])
+    rows = [[InlineKeyboardButton(text=f"{T(lang, 'sub_btn')}: {c['title'][:30]}", url=c["url"])]
+            for c in CHANNELS]
     rows.append([ib(T(lang, "sub_check"), "subcheck")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -2194,7 +2676,7 @@ class SubGate(BaseMiddleware):
         user = event.from_user
         if isinstance(event, Message) and event.successful_payment:
             return await handler(event, data)         # оплата не должна теряться из-за подписки
-        if not REQUIRED_CHANNEL or user is None or user.is_bot or is_admin(user.id):
+        if not CHANNELS or user is None or user.is_bot or is_admin(user.id):
             return await handler(event, data)
         if isinstance(event, CallbackQuery):
             if event.data == "subcheck":
@@ -2225,7 +2707,7 @@ dp.callback_query.outer_middleware(SubGate())
 async def sub_check(c: CallbackQuery):
     user = c.from_user
     lang = await gate_lang(user)
-    if REQUIRED_CHANNEL and not is_admin(user.id):
+    if CHANNELS and not is_admin(user.id):
         SUB_OK.pop(user.id, None)                     # проверяем заново
         if not await is_subscribed(user.id):
             return await c.answer(T(lang, "sub_no"), show_alert=True)
@@ -2739,12 +3221,14 @@ COMMANDS = {
            BotCommand(command="wallet", description="Кошелек"),
            BotCommand(command="game", description="Список игр"),
            BotCommand(command="bet", description="Изменить ставку"),
-           BotCommand(command="lang", description="Сменить язык")],
+           BotCommand(command="lang", description="Сменить язык"),
+           BotCommand(command="tour", description="Турнир недели")],
     "en": [BotCommand(command="start", description="Main menu"),
            BotCommand(command="wallet", description="Wallet"),
            BotCommand(command="game", description="Games"),
            BotCommand(command="bet", description="Change stake"),
-           BotCommand(command="lang", description="Change language")],
+           BotCommand(command="lang", description="Change language"),
+           BotCommand(command="tour", description="Weekly tournament")],
 }
 
 
@@ -2772,6 +3256,7 @@ async def on_startup(app: web.Application):
                                      max_inactive_connection_lifetime=60,
                                      statement_cache_size=0)
     await pool.execute(SCHEMA)
+    await seed_channels()
     http = aiohttp.ClientSession()
     try:                                            # меню команд не критично для работы
         await bot.set_my_commands(COMMANDS["ru"])                   # по умолчанию
@@ -2784,12 +3269,14 @@ async def on_startup(app: web.Application):
     app["backup_task"] = asyncio.create_task(backup_loop())
     app["keepalive_task"] = asyncio.create_task(keepalive_loop())
     app["live_task"] = asyncio.create_task(live_loop())
+    app["tour_task"] = asyncio.create_task(tour_loop())
 
 
 async def on_shutdown(app: web.Application):
     app["backup_task"].cancel()
     app["keepalive_task"].cancel()
     app["live_task"].cancel()
+    app["tour_task"].cancel()
     if "cp_task" in app:
         app["cp_task"].cancel()
     await http.close()
