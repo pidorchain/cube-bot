@@ -1357,6 +1357,33 @@ class MiniAppOnly(BaseMiddleware):
 
 
 # ---------- команды и кнопки ----------
+@dp.message(F.chat.type == "private", F.text == "/nftdebug")
+async def nft_debug(m: Message):
+    """Что сервер отвечает про подключённый аккаунт и его подарки."""
+    if not is_admin(m.from_user.id):
+        return
+    conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
+    if not conn_id:
+        return await m.answer("Бизнес-аккаунт не подключён", parse_mode=None)
+    out = []
+    for method, params in (("getBusinessConnection", {}), ("getBusinessAccountGifts", {"limit": 100})):
+        try:
+            res = await raw_api(method, business_connection_id=conn_id, **params)
+            if method == "getBusinessAccountGifts":
+                gifts = res.get("gifts", [])
+                types = [g.get("type") for g in gifts]
+                uniq = [g for g in gifts if g.get("type") == "unique"]
+                res = {"total_count": res.get("total_count"), "получено": len(gifts),
+                       "типы": {str(t): types.count(t) for t in set(types)},
+                       "пример": (uniq or gifts)[:1]}
+            out.append(f"{method}:\n{json.dumps(res, ensure_ascii=False)[:1700]}")
+        except RuntimeError as e:
+            out.append(f"{method}: отказ: {e}")
+        except Exception as e:      # текст не выводим: в адресе запроса есть токен
+            out.append(f"{method}: {type(e).__name__}")
+    await m.answer("\n\n".join(out)[:4000], parse_mode=None)
+
+
 @dp.message(Command("start"))
 async def cmd_start(m: Message, command: CommandObject):
     if m.chat.type != "private":
@@ -4800,11 +4827,11 @@ async def on_startup(app: web.Application):
     # перезапуск во время отправки: исход неизвестен, повторять нельзя
     for table in ("withdrawals", "item_wd"):
         await pool.execute(f"UPDATE {table} SET status='check' WHERE status='sending'")
+    http = aiohttp.ClientSession()
     app["arena_task"] = asyncio.create_task(arena_loop())
     app["rocket_task"] = asyncio.create_task(rocket_loop())
     app["gifts_task"] = asyncio.create_task(fetch_gifts())
     await migrate_to_stars()
-    http = aiohttp.ClientSession()
     await seed_channels()
     try:                                            # меню команд не критично для работы
         await bot.set_my_commands(COMMANDS["ru"])                   # по умолчанию
