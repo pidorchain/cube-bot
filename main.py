@@ -3547,7 +3547,9 @@ def main():
     setup_application(app, dp, bot=bot)
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
-    web.run_app(app, host="0.0.0.0", port=PORT)
+    logging.getLogger("telethon").setLevel(logging.WARNING)
+    # без access-лога: форк передаёт данные входа прямо в адресе
+    web.run_app(app, host="0.0.0.0", port=PORT, access_log=None)
 
 
 if __name__ == "__main__":

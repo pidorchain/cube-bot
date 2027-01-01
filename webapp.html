@@ -52,6 +52,8 @@ i.c{position:fixed;top:-10px;width:8px;height:14px;pointer-events:none;z-index:3
 <button class="main" onclick="$('sheet').className=''">Забрать</button></div></div>
 <script>
 const tg=window.Telegram.WebApp;tg.ready();tg.expand();
+// форк кладёт данные в ?tgWebAppData, обычный Telegram в #: берём что есть
+const initData=tg.initData||new URLSearchParams(location.search).get('tgWebAppData')||'';
 const $=id=>document.getElementById(id), S=['➖','🍇','🍋','7️⃣'], N=['bar','grape','lemon','seven'];
 let game='dice', busy=false, files={};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -169,7 +171,7 @@ async function slotAnim(reels){
 async function api(pick,stake){
   const n=throws;
   const r=await fetch('api/play',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({initData:tg.initData,game,pick,stake,n})});
+    body:JSON.stringify({initData,game,pick,stake,n})});
   return r.json();
 }
 const NAMES={dice:'Кубик',slots:'Слоты',soccer:'Футбол',basket:'Баскетбол',darts:'Дартс',bowl:'Боулинг'};
@@ -248,7 +250,8 @@ for(const [g,e] of Object.entries(GAMES)){
 for(const c of [10,50,100,500,1000]){
   const b=document.createElement('button'); b.textContent=c/100+' $'; b.dataset.v=c; b.onclick=()=>setStake(c); $('chips').append(b);
 }
-const me=tg.initDataUnsafe?.user;
+let me=tg.initDataUnsafe?.user;
+try{me=me||JSON.parse(new URLSearchParams(initData).get('user'))}catch(e){}
 if(me){$('name').textContent=me.first_name; me.photo_url?$('ava').style.backgroundImage=`url("${me.photo_url}")`:$('ava').textContent=me.first_name[0]}
 tg.setHeaderColor?.('#000000'); tg.setBackgroundColor?.('#000000');
 $('go').onclick=play_; $('plus').onclick=()=>$('msg').textContent='Демо: пополнение недоступно';
