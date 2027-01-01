@@ -1982,7 +1982,7 @@ async def subch_input(m: Message):
     link = ""
     origin = getattr(m.forward_origin, "chat", None)
     if origin is not None and m.forward_origin.type == "channel":
-        ref = origin.id
+        ref = f"@{origin.username}" if origin.username else origin.id
     elif parts:
         ref = next((p for p in parts if p.startswith("@")), parts[0])
         if "t.me/" in ref and "t.me/+" not in ref:
