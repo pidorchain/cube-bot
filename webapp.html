@@ -267,7 +267,7 @@ async function play_(){
         await (game=='dice'?diceAnim(v):game=='slots'?slotAnim(r.reels[i]):sportAnim(v));
         if(i<r.values.length-1) await sleep(500);
       }
-      balance(r); if(r.fair) verify(r.fair);
+      balance(r); if(r.fair) verify(r.fair); if(r.x) mult=r.x;
       $('msg').textContent=r.win?'Выигрыш '+r.win+' ⭐':'Не повезло';
       $('stage').className=r.win?'win':'lose';
       if($('list').textContent=='Пока пусто') $('list').textContent='';
@@ -306,6 +306,7 @@ async function mode(g,n=1){
   if(r.error) $('msg').textContent=r.error; else balance(r);
   if(!r.bets) return;
   r.bets.forEach((o,i)=>button(i,o.name,o.x));
+  if(g=='slots') [...$('picks').children].forEach(b=>{b.onclick=null; b.className=''});   // это таблица выплат, выбирать не нужно
   for(let i=1;r.throws>1&&i<=r.throws;i++){
     const b=document.createElement('button'); b.textContent=i+(i==1?' бросок':' броска');
     b.className=i==n?'on':''; b.onclick=()=>mode(g,i); $('throws').append(b);

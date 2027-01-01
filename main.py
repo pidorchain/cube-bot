@@ -3892,6 +3892,19 @@ async def webapp_extra(request: web.Request):
     return web.json_response(out)
 
 
+# выплаты слотов в мини-апп (возврат игрокам около 89%)
+SLOT_PAY = {3: 18, 2: 9, 1: 7, 0: 5}     # три одинаковых: 7, лимон, виноград, BAR
+SLOT_TWO_SEVENS = 2
+SLOT_ROWS = [("7️⃣7️⃣7️⃣", 18), ("🍋🍋🍋", 9), ("🍇🍇🍇", 7), ("BAR BAR BAR", 5), ("Две 7️⃣", 2)]
+
+
+def slot_pay(v: int) -> int:
+    a, b, c = reels = slot_syms(v)
+    if a == b == c:
+        return SLOT_PAY[a]
+    return SLOT_TWO_SEVENS if reels.count(3) == 2 else 0
+
+
 async def webapp_play(request: web.Request):
     """Те же игры, исходы, броски и выплаты, что и в боте."""
     try:
@@ -3924,7 +3937,9 @@ async def webapp_play(request: web.Request):
         if pick is not None:
             if total > MAX_BET_C:
                 return web.json_response({"error": f"Максимальная сумма ставки: {fmt(MAX_BET_C)} ⭐"})
-            x = mult(gkey, n, pick)
+            x = SLOT_PAY[3] if gkey == "slots" else mult(gkey, n, pick)
+            if gkey == "slots" and n != 1:
+                return web.json_response({"error": "Слоты крутятся по одному"})
             gross = round(total * x)
             prize = gross - round(gross * COMMISSION)
             if prize - total > MAX_WIN_C:
@@ -3935,7 +3950,11 @@ async def webapp_play(request: web.Request):
             values = [int(fair_hex(seed, client, i), 16) % game["size"] + 1 for i in range(n)]
             out["fair"] = {"kind": "dice", "seed": seed, "hash": sha(seed), "client": client,
                            "size": game["size"], "values": values}
-            won = outs[pick][1](values)
+            if gkey == "slots":
+                x = slot_pay(values[0])
+                won, prize, out["x"] = x > 0, total * x, x
+            else:
+                won = outs[pick][1](values)
             if won:
                 await add_balance(uid, prize, "win")
             await pool.executemany("INSERT INTO rolls(game, value) VALUES($1,$2)",
@@ -3948,7 +3967,9 @@ async def webapp_play(request: web.Request):
         out["bets"] = [{"name": name, "x": round(mult(gkey, n, i) * (1 - COMMISSION), 2)}
                        for i, (name, _) in enumerate(outs)]
         out.update(balance=fmt(u["balance"]), stake=fmt(u["bet"]), total=fmt(u["bet"] * n),
-                   throws=game["max_throws"], hash=sha(await fair_seed(uid)))
+                   throws=1 if gkey == "slots" else game["max_throws"], hash=sha(await fair_seed(uid)))
+        if gkey == "slots":
+            out["bets"] = [{"name": name, "x": k} for name, k in SLOT_ROWS]
     return web.json_response(out)
 
 
