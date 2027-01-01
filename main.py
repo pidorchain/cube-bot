@@ -18,6 +18,12 @@ import aiohttp
 import asyncpg
 from PIL import Image, ImageDraw, ImageFont
 from aiohttp import web
+from pathlib import Path
+from urllib.parse import parse_qsl
+from aiogram.types import WebAppInfo
+import hashlib
+import hmac
+import json
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram import Bot, Dispatcher, F, BaseMiddleware
@@ -3327,7 +3333,8 @@ COMMANDS = {
            BotCommand(command="game", description="Список игр"),
            BotCommand(command="bet", description="Изменить ставку"),
            BotCommand(command="lang", description="Сменить язык"),
-           BotCommand(command="tour", description="Турнир недели")],
+           BotCommand(command="tour", description="Турнир недели"),
+           BotCommand(command="app", description="Мини-апп")],
     "en": [BotCommand(command="start", description="Main menu"),
            BotCommand(command="wallet", description="Wallet"),
            BotCommand(command="game", description="Games"),
@@ -3353,6 +3360,85 @@ async def keepalive_loop():
             except Exception as e:
                 logging.warning("keepalive failed: %s", e)
             await asyncio.sleep(600)
+
+
+# ---------- мини-апп ----------
+def webapp_user(init_data: str):
+    """ID из initData, если подпись Telegram верна и данным меньше суток."""
+    try:
+        data = dict(parse_qsl(init_data, strict_parsing=True))
+        sign = data.pop("hash")
+        check = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
+        key = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+        good = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(good, sign) or time.time() - int(data["auth_date"]) > 86400:
+            return None
+        return int(json.loads(data["user"])["id"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+async def webapp_play(request: web.Request):
+    """Те же игры, исходы, броски и выплаты, что и в боте."""
+    try:
+        body = await request.json()
+        uid = webapp_user(body["initData"])
+        gkey, pick = body["game"], body.get("pick")
+        game = GAMES[gkey]
+        n = body.get("n", 1)
+        if type(n) is not int or n not in game["layouts"]:
+            raise ValueError
+        outs = game["outcomes"][n]
+        if pick is not None and (type(pick) is not int or not 0 <= pick < len(outs)):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        return web.json_response({"error": "Неверный запрос"})
+    if uid is None:
+        return web.json_response({"error": "Откройте приложение из бота"})
+    if not is_admin(uid) and await missing_channels(uid):
+        return web.json_response({"error": "Сначала подпишитесь на канал (напишите боту /start)"})
+    async with LOCKS[uid]:
+        u = await get_user(uid)
+        new = body.get("stake")
+        if type(new) is int and MIN_BET_C <= new <= MAX_BET_C:
+            await pool.execute("UPDATE users SET bet=$1 WHERE id=$2", new, uid)
+            u = await get_user(uid)
+        total, out = u["bet"] * n, {}
+        if pick is not None:
+            if total > MAX_BET_C:
+                return web.json_response({"error": f"Максимальная сумма ставки: {fmt(MAX_BET_C)} $"})
+            x = mult(gkey, n, pick)
+            gross = round(total * x)
+            prize = gross - round(gross * COMMISSION)
+            if prize - total > MAX_WIN_C:
+                return web.json_response({"error": "Выигрыш выше лимита, уменьшите ставку"})
+            if not await try_take(uid, total):
+                return web.json_response({"error": "Не хватает баланса"})
+            values = [secrets.randbelow(game["size"]) + 1 for _ in range(n)]
+            won = outs[pick][1](values)
+            if won:
+                await add_balance(uid, prize, "win")
+            await pool.executemany("INSERT INTO rolls(game, value) VALUES($1,$2)",
+                                   [(gkey, v) for v in values])
+            await live_post(uid, gkey, outs[pick][0], total, won, prize, x)
+            out.update(values=values, win=fmt(prize) if won else None)
+            if gkey == "slots":
+                out["reels"] = [slot_syms(v) for v in values]
+            u = await get_user(uid)
+        out["bets"] = [{"name": name, "x": round(mult(gkey, n, i) * (1 - COMMISSION), 2)}
+                       for i, (name, _) in enumerate(outs)]
+        out.update(balance=fmt(u["balance"]), stake=fmt(u["bet"]), total=fmt(u["bet"] * n),
+                   throws=game["max_throws"])
+    return web.json_response(out)
+
+
+@dp.message(Command("app"), F.chat.type == "private")
+async def cmd_app(m: Message):
+    base = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    if not base:
+        return await m.answer("Адрес мини-аппа не настроен")
+    await m.answer("🎮 Мини-апп (виртуальный баланс)", reply_markup=InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="Открыть", web_app=WebAppInfo(url=base + "/app"))]]))
 
 
 async def on_startup(app: web.Application):
@@ -3392,6 +3478,11 @@ async def on_shutdown(app: web.Application):
 def main():
     app = web.Application()
     app.router.add_get("/", lambda r: web.Response(text="ok"))   # health check
+    app.router.add_get("/app", lambda r: web.FileResponse(Path(__file__).with_name("webapp.html")))
+    app.router.add_post("/api/play", webapp_play)
+    anim = Path(__file__).with_name("anim")
+    if anim.is_dir():
+        app.router.add_static("/anim/", anim)
     app.router.add_get("/checkimg/{cents}_{n}.jpg", check_image_handler)
     SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=SECRET).register(
         app, path=WEBHOOK_PATH)

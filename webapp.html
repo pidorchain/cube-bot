@@ -1,0 +1,248 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+<style>
+:root{color-scheme:dark;--card:#111113;--line:#242428;--ink:#fff;--dim:#8a8a91;--blue:#4c7cf3;--gold:#f2b632}
+body{margin:0 auto;max-width:430px;padding:12px 14px 110px;font:16px system-ui;text-align:center;background:#000 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23161618' stroke-width='2'%3E%3Ccircle cx='22' cy='24' r='13'/%3E%3Ccircle cx='22' cy='24' r='5'/%3E%3Crect x='70' y='12' width='26' height='26' rx='6'/%3E%3Cpath d='M60 58l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z'/%3E%3Ccircle cx='100' cy='96' r='12'/%3E%3Cpath d='M12 98h28M16 90v16M36 90v16'/%3E%3C/svg%3E");color:var(--ink)}
+button{border:1px solid var(--line);border-radius:999px;padding:11px 8px;font:inherit;background:var(--card);color:var(--ink);transition:transform .1s}
+button:active{transform:scale(.95)}button:disabled{opacity:.5}
+header,.title{display:flex;justify-content:space-between;align-items:center}
+.pill{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 5px;border-radius:99px;background:var(--card);border:1px solid var(--line)}
+#ava{width:30px;height:30px;border-radius:50%;background:var(--blue) center/cover;line-height:30px}
+#plus{width:28px;height:28px;padding:0;background:var(--gold);color:#000;border:0}
+h2{margin:16px 0 6px;font-size:24px}.link{border:0;background:none;color:var(--blue)}
+#tabs{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}#tabs button{font-size:22px;padding:7px 0}
+#tabs button.on{border-color:var(--blue);background:#15203d}
+#stage{position:relative;width:300px;height:300px;margin:12px auto;border-radius:50%;background:#0b0b0d;border:6px solid var(--line);overflow:hidden}
+#stage>div{position:absolute;inset:0}#stage svg{width:100%;height:100%;display:block}#stage g{transform-box:view-box;transform-origin:0 0}
+#stage.win{animation:win .9s ease 2}@keyframes win{50%{box-shadow:0 0 40px #46c46a;border-color:#46c46a}}
+#stage.lose{animation:lose .4s}@keyframes lose{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+.reels{display:flex;gap:8px;justify-content:center;padding-top:105px}
+.reel{width:72px;height:90px;overflow:hidden;border-radius:12px;background:#1a1a1e}.strip div{height:90px;line-height:90px;font-size:40px}
+#msg{min-height:24px;margin:4px 0 8px;font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:12px;margin-bottom:10px}
+#throws{display:flex;gap:6px;margin-bottom:10px}#throws button{flex:1}#throws .on{border-color:var(--blue);background:#15203d}
+#picks{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}#picks button{border-radius:16px}
+#picks b{display:block;color:var(--dim);font-size:13px}#picks .on{border-color:var(--blue);background:#15203d}
+#chips{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}#chips .on,.main{background:var(--blue);border-color:var(--blue)}
+.main{width:100%;padding:16px;font-weight:700;font-size:17px}
+nav{position:fixed;left:14px;right:14px;bottom:calc(12px + env(safe-area-inset-bottom,0px));max-width:400px;margin:auto;display:flex;gap:8px;padding:6px;border-radius:99px;background:#111113ee;border:1px solid var(--line)}
+nav button{flex:1;border:0;background:none;color:var(--dim)}nav button.on{color:var(--blue);background:#1c1c20}
+#sheet{position:fixed;inset:0;z-index:2;display:flex;align-items:flex-end;background:#000a;visibility:hidden;transition:visibility .3s}
+#sheet>div{width:100%;max-width:430px;margin:auto auto 0;padding:22px 16px 28px;border-radius:32px 32px 0 0;background:#0b0b0d url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23161618' stroke-width='2'%3E%3Ccircle cx='22' cy='24' r='13'/%3E%3Ccircle cx='22' cy='24' r='5'/%3E%3Crect x='70' y='12' width='26' height='26' rx='6'/%3E%3Cpath d='M60 58l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z'/%3E%3Ccircle cx='100' cy='96' r='12'/%3E%3Cpath d='M12 98h28M16 90v16M36 90v16'/%3E%3C/svg%3E");border:1px solid var(--line);transform:translateY(100%);transition:transform .3s}
+#sheet.open{visibility:visible}#sheet.open>div{transform:none}
+#icon{font-size:96px}#sheet.open #icon{animation:pop .6s}@keyframes pop{0%{transform:scale(0)}70%{transform:scale(1.2)}}
+#hist p{display:flex;justify-content:space-between;margin:8px 4px}
+[hidden]{display:none!important}
+i.c{position:fixed;top:-10px;width:8px;height:14px;pointer-events:none;z-index:3}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<header><span class="pill"><span id="ava"></span><span id="name">Игрок</span></span>
+<span class="pill">💵 <span id="bal">…</span> <button id="plus">+</button></span></header>
+<main id="games">
+<div class="title"><h2 id="title"></h2><button class="link" onclick="tab(1)">История</button></div>
+<div id="tabs"></div><div id="stage"></div><p id="msg" aria-live="polite"></p>
+<div id="throws"></div><div class="card"><div id="picks"></div></div>
+<div class="card"><div class="title"><span>Ставка</span><b id="stake">…</b></div><p></p><div id="chips"></div></div>
+<button class="main" id="go">Играть</button>
+</main>
+<main id="hist" hidden><h2>История</h2><div class="card" id="list">Пока пусто</div></main>
+<nav><button class="on" onclick="tab(0)">🎮 Игры</button><button onclick="tab(1)">🕘 История</button></nav>
+<div id="sheet"><div><span class="pill" id="won"></span><div id="icon"></div><h2>Победа!</h2><p id="sum"></p>
+<button class="main" onclick="$('sheet').className=''">Забрать</button></div></div>
+<script>
+const tg=window.Telegram.WebApp;tg.ready();tg.expand();
+const $=id=>document.getElementById(id), S=['➖','🍇','🍋','7️⃣'], N=['bar','grape','lemon','seven'];
+let game='dice', busy=false, files={};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+// .tgs это gzip с Lottie JSON; null, если файла нет
+async function load(name){
+  if(name in files) return files[name];
+  try{
+    const r=await fetch('anim/'+name+'.tgs'); if(!r.ok) throw 0;
+    const s=r.body.pipeThrough(new DecompressionStream('gzip'));
+    return files[name]=await new Response(s).json();
+  }catch(e){return files[name]=null}
+}
+function play(box,data,loop){
+  box.innerHTML='';
+  return lottie.loadAnimation({container:box,renderer:'svg',loop,autoplay:true,animationData:structuredClone(data)});
+}
+const done=a=>new Promise(r=>a.addEventListener('complete',r));
+const layer=()=>$('stage').appendChild(document.createElement('div'));
+
+
+// ---------- SVG-анимации (если нет .tgs) ----------
+const svg=h=>{$('stage').innerHTML='<svg viewBox="0 0 300 300">'+h+'</svg>'};
+const at=(x,y,s=1,r=0)=>`translate(${x}px,${y}px) scale(${s}) rotate(${r}deg)`;
+// points: [x,y,масштаб,поворот]
+function fly(id,points,ms,delay=0){
+  const f=points.map(p=>({transform:at(...p)}));
+  $(id).style.transform=f[0].transform;
+  return $(id).animate(f,{duration:ms,delay,easing:'cubic-bezier(.3,.6,.4,1)',fill:'forwards'}).finished;
+}
+const ball=(c,extra)=>`<g id="ball" style="transform:${at(150,265)}"><circle r="22" fill="${c}" stroke="#222" stroke-width="2"/>${extra}</g>`;
+const DIE={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
+const die=v=>'<g id="die" style="transform:'+at(150,150)+'"><rect x="-60" y="-60" width="120" height="120" rx="22" fill="#f3efe0"/>'+
+  DIE[v].map(i=>`<circle cx="${(i%3-1)*32}" cy="${((i/3|0)-1)*32}" r="11" fill="#d9483b"/>`).join('')+'</g>';
+const SCENE={
+  dice:()=>die(5),
+  darts:()=>[[120,'#222'],[100,'#d9483b'],[78,'#f3efe0'],[56,'#d9483b'],[34,'#f3efe0'],[13,'#f2c14e']]
+    .map(([r,c])=>`<circle cx="150" cy="140" r="${r}" fill="${c}"/>`).join('')+
+    `<g id="dart" style="transform:${at(150,280)}"><path d="M0 0L5 14V52H-5V14Z" fill="#ccd"/><path d="M0 40L18 66L0 58L-18 66Z" fill="#3b82d9"/></g>`,
+  soccer:()=>'<rect y="210" width="300" height="90" fill="#2f7d4a"/><path d="M50 210V70H250V210M80 70V210M110 70V210M140 70V210M170 70V210M200 70V210M230 70V210M50 105H250M50 140H250M50 175H250" fill="none" stroke="#fff4"/><path d="M50 210V70H250V210" fill="none" stroke="#fff" stroke-width="7"/>'+
+    ball('#fff','<path d="M0-10L10-3L6 9H-6L-10-3Z" fill="#222"/>'),
+  basket:()=>'<rect x="85" y="30" width="130" height="90" rx="6" fill="#f3efe022" stroke="#fff" stroke-width="4"/><path d="M118 130L130 185H170L182 130M128 130L155 185M172 130L145 185" fill="none" stroke="#fff8"/>'+
+    ball('#e8842c','<path d="M-22 0H22M0-22V22" stroke="#222" fill="none"/>')+'<path d="M112 128H188" stroke="#d9483b" stroke-width="7" stroke-linecap="round"/>',
+  bowl:()=>'<path d="M95 0H205L265 300H35Z" fill="#c9975a"/>'+PINS.map(([x,y],i)=>
+    `<g id="pin${i}" style="transform:${at(x,y)}"><path d="M-6-28Q0-36 6-28Q2-16 9 0Q11 20 0 22Q-11 20-9 0Q-2-16-6-28Z" fill="#fff"/><path d="M-5-18H5" stroke="#d9483b" stroke-width="4"/></g>`).join('')+
+    ball('#3b4fd9','<circle cx="-5" cy="-7" r="3"/><circle cx="6" cy="-7" r="3"/>')
+};
+const PINS=[[114,60],[150,60],[186,60],[132,90],[168,90],[150,120]];
+const RUN={
+  darts(v){
+    const y={2:230,3:207,4:185,5:163,6:140}[v];
+    if(v==1) return fly('dart',[[150,280,1.6],[245,50],[265,90,1,70],[285,330,1,200]],1300);
+    return fly('dart',[[150,290,1.8,-20],[150,y-30,1.2,8],[150,y]],800)
+      .then(()=>fly('dart',[[150,y],[150,y,1,9],[150,y,1,-6],[150,y]],350));
+  },
+  soccer(v){
+    const path={1:[[285,20,.5,500]],2:[[250,75,.65,360],[305,230,.8,700]],3:[[150,150,.65,540],[150,185,.65,600]],
+      4:[[55,80,.65,360],[120,190,.65,700]],5:[[222,95,.6,540],[222,185,.6,700]]}[v];
+    return fly('ball',[[150,265],...path],1300);
+  },
+  basket(v){
+    const end={1:[[85,75,.8,300],[40,330,1,700]],
+      2:[[185,122,.8,300],[112,115,.8,400],[240,330,1,700]],
+      3:[[176,105,.8,300],[145,112,.8,420],[150,116,.8,450]],
+      4:[[186,120,.8,300],[118,122,.8,420],[170,122,.8,540],[150,165,.7,620],[150,330,.8,800]],
+      5:[[150,60,.8,300],[150,165,.7,500],[150,330,.8,700]]}[v];
+    return fly('ball',[[150,265],[145,45,.85,180],...end],v>2?2000:1600);
+  },
+  async bowl(v){
+    const n=[0,0,1,3,4,5,6][v], x=v==1?235:150;
+    await fly('ball',v==1?[[150,265],[215,190,.85,300],[240,-30,.5,900]]:[[150,265],[v==6?150:132,120,.7,900]],1100);
+    const order=[5,3,4,0,1,2].slice(0,n);
+    await Promise.all(order.map((i,k)=>{const [px,py]=PINS[i], side=px<150?-1:px>150?1:k%2?1:-1;
+      return fly('pin'+i,[[px,py],[px+side*35,py-30,1,side*90],[px+side*55,py-10,.9,side*110]],500,k*60)}));
+  }
+};
+async function diceAnim(v){
+  const d=await load('dice'+v);
+  if(d){$('stage').innerHTML='';return done(play(layer(),d,false))}
+  for(let i=0;i<9;i++){svg(die(1+Math.random()*6|0));await fly('die',[[150,150,1,i*40],[150,120,1.1,i*40+40]],90)}
+  svg(die(v));
+  await fly('die',[[150,60,1.3,-90],[150,165,.95,8],[150,140,1.05,-3],[150,150]],600);
+}
+async function sportAnim(v){
+  const d=await load(game+v);
+  if(d){$('stage').innerHTML='';return done(play(layer(),d,false))}
+  svg(SCENE[game]()); await sleep(200); await RUN[game](v); await sleep(250);
+}
+function confetti(){
+  if(matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  for(let i=0;i<40;i++){const e=document.createElement('i');e.className='c';
+    e.style.left=Math.random()*100+'vw';e.style.background=['#f2c14e','#d9483b','#f3efe0','#3b82d9'][i%4];
+    document.body.append(e);
+    e.animate([{transform:'none'},{transform:`translate(${Math.random()*80-40}px,105vh) rotate(${Math.random()*900}deg)`}],
+      {duration:1200+Math.random()*1200}).onfinish=()=>e.remove();}
+}
+async function slotAnim(reels){
+  const names=['bg','lever',...reels.flatMap((s,i)=>['spin'+(i+1),'r'+(i+1)+'_'+N[s]])];
+  const d=await Promise.all(names.map(load)), st=$('stage'); st.innerHTML='';
+  if(d.every(Boolean)){                       // оригинальные слои Telegram
+    play(layer(),d[0],false); play(layer(),d[1],false);
+    const boxes=reels.map(()=>layer());
+    boxes.forEach((b,i)=>play(b,d[2+i*2],true));
+    for(let i=0;i<3;i++){await sleep(i?400:1200); const a=play(boxes[i],d[3+i*2],false); if(i==2) await done(a)}
+    return;
+  }
+  st.innerHTML='<div class="reels">'+reels.map(s=>'<div class="reel"><div class="strip">'+
+    [...Array(24)].map((_,i)=>'<div>'+S[i==23?s:i%4]+'</div>').join('')+'</div></div>').join('')+'</div>';
+  const a=[...st.querySelectorAll('.strip')].map((e,i)=>e.animate(
+    [{transform:'translateY(0)'},{transform:'translateY(-2070px)'}],
+    {duration:1600+i*400,easing:'cubic-bezier(.2,.6,.2,1)',fill:'forwards'}).finished);
+  await Promise.all(a);
+}
+async function api(pick,stake){
+  const n=throws;
+  const r=await fetch('api/play',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({initData:tg.initData,game,pick,stake,n})});
+  return r.json();
+}
+const NAMES={dice:'Кубик',slots:'Слоты',soccer:'Футбол',basket:'Баскетбол',darts:'Дартс',bowl:'Боулинг'};
+const GAMES={dice:'🎲',slots:'🎰',soccer:'⚽',basket:'🏀',darts:'🎯',bowl:'🎳'};
+let sel=null, mult=0, total='', throws=1;
+const lock=v=>{busy=v;document.querySelectorAll('#games button').forEach(b=>b.disabled=v);$('go').disabled=v||sel===null};
+const balance=r=>{total=r.total;$('bal').textContent=r.balance;$('stake').textContent=r.stake+' $';
+  $('go').textContent='Играть за '+r.total+' $';
+  [...$('chips').children].forEach(b=>b.classList.toggle('on',b.dataset.v/100==r.stake))};
+function tab(n){
+  $('games').hidden=n==1; $('hist').hidden=n==0;
+  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==n));
+}
+async function play_(){
+  if(busy||sel===null) return; lock(true); $('msg').textContent=''; $('stage').className='';
+  tg.HapticFeedback?.impactOccurred('medium');
+  try{
+    const r=await api(sel);
+    if(r.error) $('msg').textContent=r.error;
+    else{
+      for(const [i,v] of r.values.entries()){
+        if(r.values.length>1) $('msg').textContent='Бросок '+(i+1)+' из '+r.values.length;
+        await (game=='dice'?diceAnim(v):game=='slots'?slotAnim(r.reels[i]):sportAnim(v));
+        if(i<r.values.length-1) await sleep(500);
+      }
+      balance(r);
+      $('msg').textContent=r.win?'Выигрыш '+r.win+' $':'Не повезло';
+      $('stage').className=r.win?'win':'lose';
+      if($('list').textContent=='Пока пусто') $('list').textContent='';
+      const p=document.createElement('p'); p.textContent=GAMES[game]+' '+NAMES[game];
+      const v=document.createElement('b'); v.textContent=r.win?'+'+r.win+' $':'−'+r.total+' $'; p.append(v); $('list').prepend(p);
+      tg.HapticFeedback?.notificationOccurred(r.win?'success':'error');
+      if(r.win){await sleep(700); $('won').textContent='Ты выиграл • '+mult+'x';
+        $('icon').textContent=GAMES[game]; $('sum').textContent='+'+r.win+' $ на баланс'; $('sheet').className='open'; confetti()}
+    }
+  }catch(e){$('msg').textContent='Нет связи, проверьте баланс'}
+  lock(false);
+}
+function button(x,name,k){
+  const b=document.createElement('button'); b.innerHTML=name+'<b>×'+k+'</b>';
+  b.onclick=()=>{sel=x;mult=k;[...$('picks').children].forEach(e=>e.classList.toggle('on',e==b));$('go').disabled=false};
+  $('picks').append(b); if(sel===null) b.onclick();
+}
+async function mode(g,n=1){
+  if(busy) return; game=g; throws=n; sel=null; $('msg').textContent=''; $('picks').innerHTML=''; $('throws').innerHTML=''; $('stage').className='';
+  $('title').textContent=NAMES[g];
+  [...$('tabs').children].forEach(b=>b.classList.toggle('on',b.dataset.g==g));
+  if(g=='slots') $('stage').innerHTML='<div class="reels">'+'<div class="reel"><div class="strip"><div>7️⃣</div></div></div>'.repeat(3)+'</div>';
+  else svg(SCENE[g]());
+  lock(true);
+  let r;
+  try{r=await api(null)}catch(e){r={error:'Нет связи'}}
+  lock(false);
+  if(r.error){$('msg').textContent=r.error;return}
+  balance(r); r.bets.forEach((o,i)=>button(i,o.name,o.x));
+  for(let i=1;r.throws>1&&i<=r.throws;i++){
+    const b=document.createElement('button'); b.textContent=i+(i==1?' бросок':' броска');
+    b.className=i==n?'on':''; b.onclick=()=>mode(g,i); $('throws').append(b);
+  }
+}
+async function setStake(c){
+  if(busy) return; lock(true);
+  try{const r=await api(null,c); r.error?$('msg').textContent=r.error:balance(r)}catch(e){$('msg').textContent='Нет связи'}
+  lock(false);
+}
+for(const [g,e] of Object.entries(GAMES)){
+  const b=document.createElement('button'); b.textContent=e; b.dataset.g=g; b.onclick=()=>mode(g); $('tabs').append(b);
+}
+for(const c of [10,50,100,500,1000]){
+  const b=document.createElement('button'); b.textContent=c/100+' $'; b.dataset.v=c; b.onclick=()=>setStake(c); $('chips').append(b);
+}
+const me=tg.initDataUnsafe?.user;
+if(me){$('name').textContent=me.first_name; me.photo_url?$('ava').style.backgroundImage=`url("${me.photo_url}")`:$('ava').textContent=me.first_name[0]}
+tg.setHeaderColor?.('#000000'); tg.setBackgroundColor?.('#000000');
+$('go').onclick=play_; $('plus').onclick=()=>$('msg').textContent='Демо: пополнение недоступно';
+mode('dice');
+</script>
