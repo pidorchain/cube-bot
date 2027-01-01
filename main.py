@@ -1365,22 +1365,30 @@ async def nft_debug(m: Message):
     conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
     if not conn_id:
         return await m.answer("Бизнес-аккаунт не подключён", parse_mode=None)
+    uid = (await raw_api("getBusinessConnection", business_connection_id=conn_id))["user"]["id"]
+    biz = {"business_connection_id": conn_id, "limit": 100}
+    only_unique = {"exclude_unlimited": True, "exclude_limited_upgradable": True,
+                   "exclude_limited_non_upgradable": True}
     out = []
-    for method, params in (("getBusinessConnection", {}), ("getBusinessAccountGifts", {"limit": 100})):
+    for label, method, params in (
+            ("все", "getBusinessAccountGifts", biz),
+            ("только NFT", "getBusinessAccountGifts", {**biz, **only_unique}),
+            ("по одному", "getBusinessAccountGifts", {**biz, "limit": 1}),
+            ("профиль", "getUserGifts", {"user_id": uid, "limit": 100}),
+            ("чат", "getChatGifts", {"chat_id": uid, "limit": 100})):
         try:
-            res = await raw_api(method, business_connection_id=conn_id, **params)
-            if method == "getBusinessAccountGifts":
-                gifts = res.get("gifts", [])
-                types = [g.get("type") for g in gifts]
-                uniq = [g for g in gifts if g.get("type") == "unique"]
-                res = {"total_count": res.get("total_count"), "получено": len(gifts),
-                       "типы": {str(t): types.count(t) for t in set(types)},
-                       "пример": (uniq or gifts)[:1]}
-            out.append(f"{method}:\n{json.dumps(res, ensure_ascii=False)[:1700]}")
+            res = await raw_api(method, **params)
+            gifts = res.get("gifts", [])
+            uniq = [g for g in gifts if g.get("type") != "regular"]
+            line = (f"total={res.get('total_count')}, получено={len(gifts)}, "
+                    f"типы={[g.get('type') for g in gifts][:10]}, next_offset={res.get('next_offset')!r}")
+            if uniq:
+                line += "\n" + json.dumps(uniq[0], ensure_ascii=False)[:900]
+            out.append(f"{label} ({method}): {line}")
         except RuntimeError as e:
-            out.append(f"{method}: отказ: {e}")
+            out.append(f"{label} ({method}): отказ: {e}")
         except Exception as e:      # текст не выводим: в адресе запроса есть токен
-            out.append(f"{method}: {type(e).__name__}")
+            out.append(f"{label} ({method}): {type(e).__name__}")
     await m.answer("\n\n".join(out)[:4000], parse_mode=None)
 
 
