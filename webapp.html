@@ -914,3 +914,26 @@ body.s-mines #throws .on{background:#1e88ff}
 nav button svg{fill:currentColor;fill-opacity:.35}
 nav button{color:#8c9abb}nav .mid svg{fill-opacity:1;stroke-width:1.4}
 </style>
+<script>
+// Стена подписки: сервер решает, здесь только показываем
+addEventListener('DOMContentLoaded',()=>{
+const tw=window.Telegram?.WebApp, initData=tw?.initData||'';
+const box=document.createElement('div'); box.id='subwall';
+box.style.cssText='position:fixed;inset:0;z-index:99;overflow:auto;background:#0b0f1b;padding:64px 20px;text-align:center';
+document.body.append(box);
+const btn=(text,fn)=>{const b=document.createElement('button'); b.textContent=text; b.style.cssText='display:block;width:100%;margin:10px 0;padding:15px'; b.onclick=fn; return b};
+function wall(text,list=[]){
+  const h=document.createElement('h2'); h.textContent=text;
+  box.replaceChildren(h,...list.map(c=>btn(c.title,()=>tw?.openTelegramLink&&c.url.startsWith('https://t.me/')?tw.openTelegramLink(c.url):open(c.url))));
+  const again=btn('Проверить подписку',check); again.style.background='#1e88ff'; box.append(again); box.hidden=false;
+}
+const raw=window.fetch.bind(window);
+async function check(){
+  try{const r=await(await raw('api/sub',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData})})).json();
+    if(r.ok) box.hidden=true; else wall(r.error,r.sub)
+  }catch(e){wall('Нет связи')}
+}
+window.fetch=async(...a)=>{const r=await raw(...a); if(r.status==403){const d=await r.clone().json().catch(()=>({})); if(d.sub) wall(d.error,d.sub)} return r};
+box.textContent='Проверяем подписку…'; check();
+});
+</script>

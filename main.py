@@ -4537,6 +4537,34 @@ async def migrate_to_stars():
         logging.info("база переведена в звёзды, коэффициент %s", k)
 
 
+async def sub_stub(request: web.Request):
+    return web.json_response({"ok": True})
+
+
+@web.middleware
+async def sub_wall(request: web.Request, handler):
+    """Мини-приложение работает только при подписке на каналы из «📢 Каналы подписки»."""
+    if request.method != "POST" or not request.path.startswith("/api/"):
+        return await handler(request)
+    try:
+        uid = webapp_user((await request.json())["initData"])
+    except Exception:
+        uid = None
+    if uid is None:
+        if request.path == "/api/sub":
+            return web.json_response({"error": "Откройте приложение заново из бота"}, status=401)
+        return await handler(request)          # обработчик сам отклонит чужой запрос
+    if CHANNELS and not is_admin(uid):
+        missing = await missing_channels(uid)
+        if missing:
+            return web.json_response({
+                "error": "Подпишитесь на спонсоров",
+                "sub": [{"title": c["title"], "url": c["url"]} for c in missing]}, status=403)
+    if request.path == "/api/sub":
+        return web.json_response({"ok": True})
+    return await handler(request)
+
+
 async def on_startup(app: web.Application):
     global pool, http
     pool = await asyncpg.create_pool(DATABASE_URL, min_size=0, max_size=5,
@@ -4593,11 +4621,12 @@ async def on_shutdown(app: web.Application):
 
 
 def main():
-    app = web.Application()
+    app = web.Application(middlewares=[sub_wall])
     app.router.add_get("/", lambda r: web.Response(text="ok"))   # health check
     app.router.add_get("/app", lambda r: web.FileResponse(
         Path(__file__).with_name("webapp.html"), headers={"Cache-Control": "no-store"}))
     app.router.add_post("/api/play", webapp_play)
+    app.router.add_post("/api/sub", sub_stub)          # отвечает sub_wall
     app.router.add_post("/api/feed", webapp_feed)
     app.router.add_get("/api/nft", webapp_nft)
     app.router.add_post("/api/g", webapp_extra)
