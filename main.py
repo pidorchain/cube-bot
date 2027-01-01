@@ -1597,6 +1597,124 @@ async def wd_input(m: Message):
     await m.answer(T(lang, "wd_sent", id=r["id"], a=fmt(cents)))
 
 
+# ---------- автовыдача (только на сервере форка, см. STARS_ON) ----------
+AUTO_WD = STARS_ON and os.environ.get("AUTO_WD", "1") == "1"
+AUTO_WD_MAX = int(os.environ.get("AUTO_WD_MAX", "1000"))   # больше этого (в ⭐) — только вручную
+AUTO_LOCK = asyncio.Lock()    # выдаём по одной заявке, чтобы не отдать один NFT дважды
+AUTO_TASKS = set()
+
+
+class Manual(Exception):
+    """Точно ничего не отправлено: заявка остаётся на ручную выдачу."""
+
+
+def auto_start(coro):
+    t = asyncio.create_task(coro)
+    AUTO_TASKS.add(t)
+    t.add_done_callback(AUTO_TASKS.discard)
+
+
+async def notify(chat_id, text, **kw):
+    try:
+        await bot.send_message(chat_id, text, **kw)
+    except Exception:
+        logging.exception("не удалось отправить сообщение %s", chat_id)
+
+
+def split_stars(total: int, gifts: list):
+    """Набирает ровно total звёзд минимальным числом подарков. None, если нельзя."""
+    best = [[]] + [None] * total
+    for x in range(1, total + 1):
+        for g in gifts:
+            p = g["star_count"]
+            if p <= x and best[x - p] is not None and (best[x] is None or len(best[x - p]) + 1 < len(best[x])):
+                best[x] = best[x - p] + [g]
+    return best[total]
+
+
+async def fork_gifts() -> list:
+    return (await raw_api("getAvailableGifts"))["gifts"]
+
+
+async def send_stars(r, sent: list):
+    stars, rest = divmod(r["amount"], 100)
+    if rest or not 0 < stars <= AUTO_WD_MAX:
+        raise Manual("дробная сумма или выше лимита AUTO_WD_MAX")
+    # лимитированные подарки не берём: они заканчиваются
+    plan = split_stars(stars, [g for g in await fork_gifts() if not g.get("total_count")])
+    if not plan or len(plan) > 20:
+        raise Manual("сумму не набрать подарками форка")
+    for g in plan:
+        await raw_api("sendGift", user_id=r["user_id"], gift_id=g["id"])
+        sent.append(g["star_count"])
+
+
+async def send_item(r, sent: list):
+    if r["price"] and r["price"] > AUTO_WD_MAX * 100:
+        raise Manual("предмет дороже лимита AUTO_WD_MAX")
+    if r["gift"] == "__gift":
+        if r["model"] not in {str(g["id"]) for g in await fork_gifts()}:
+            raise Manual("на форке нет подарка с таким id")
+        await raw_api("sendGift", user_id=r["uid"], gift_id=r["model"])
+        return
+    conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
+    if not conn_id:
+        raise Manual("аккаунт с NFT не подключён к боту")
+    offset = ""
+    while True:
+        page = await raw_api("getBusinessAccountGifts", business_connection_id=conn_id,
+                             offset=offset, limit=100)
+        for g in page["gifts"]:
+            u = g.get("gift", {})
+            if (g.get("type") == "unique" and g.get("can_be_transferred")
+                    and nft_key(u.get("base_name", "")) == nft_key(r["gift"])
+                    and nft_key(u.get("model", {}).get("name", "")) == nft_key(r["model"])):
+                extra = {"star_count": g["transfer_star_count"]} if g.get("transfer_star_count") else {}
+                await raw_api("transferGift", business_connection_id=conn_id,
+                              owned_gift_id=g["owned_gift_id"], new_owner_chat_id=r["uid"], **extra)
+                return
+        offset = page.get("next_offset")
+        if not offset:
+            raise Manual("на аккаунте нет такого NFT, доступного для передачи")
+
+
+async def auto_deliver(table, r, send, card, kb, uid):
+    """pending -> sending -> paid. При отказе до отправки назад в pending, при неясном исходе check."""
+    if not AUTO_WD:
+        return await notify(ADMIN_ID, card, reply_markup=kb)
+    async with AUTO_LOCK:
+        # захват заявки: пока идёт отправка, кнопки админа её не тронут
+        if not await pool.fetchval(
+                f"UPDATE {table} SET status='sending' WHERE id=$1 AND status='pending' RETURNING id", r["id"]):
+            return
+        sent, status, why = [], "paid", ""
+        try:
+            await send(r, sent)
+        except (Manual, RuntimeError) as e:       # RuntimeError: сервер ответил отказом
+            status, why = ("check" if sent else "pending"), str(e)
+        except Exception as e:                    # таймаут и т.п.: могло уйти, не повторяем
+            logging.exception("автовыдача %s #%s", table, r["id"])
+            status, why = "check", "неясный исход: " + type(e).__name__
+        await pool.execute(f"UPDATE {table} SET status=$1 WHERE id=$2", status, r["id"])
+    if status == "paid":
+        await notify(uid, f"✅ Заявка #{r['id']} выполнена автоматически")
+        return await notify(ADMIN_ID, card + "\n\n✅ Выдано автоматически")
+    warn = f"\n\n⚠️ Не выдано автоматически: {html.escape(why)}"
+    if status == "check":
+        warn += "\nПроверьте, что дошло, прежде чем нажимать кнопку."
+        if sent:
+            warn += f"\nУже отправлено подарков на {sum(sent)} ⭐."
+    await notify(ADMIN_ID, card + warn, reply_markup=kb)
+
+
+@dp.business_connection()
+async def biz_connected(bc):
+    if bc.user.id != ADMIN_ID:
+        return
+    async with pool.acquire() as conn:
+        await set_setting(conn, "biz_conn", bc.id if bc.is_enabled else "")
+
+
 async def create_withdrawal(uid, cents, details):
     """Общее для бота и мини-аппа: атомарно списывает, создаёт заявку и пишет админу."""
     async with pool.acquire() as conn, conn.transaction():
@@ -1610,10 +1728,11 @@ async def create_withdrawal(uid, cents, details):
             uid, cents, details)
         await conn.execute(
             "INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)", uid, -cents)
-    try:
-        await bot.send_message(ADMIN_ID, wd_card(r), reply_markup=wd_kb(r["id"]))
-    except Exception:
-        logging.exception("не удалось уведомить админа, заявка #%s", r["id"])
+    # звёзды пока выдаются вручную; AUTO_STARS=1 вернёт выдачу подарками
+    if os.environ.get("AUTO_STARS") == "1":
+        auto_start(auto_deliver("withdrawals", r, send_stars, wd_card(r), wd_kb(r["id"]), uid))
+    else:
+        await notify(ADMIN_ID, wd_card(r), reply_markup=wd_kb(r["id"]))
     return r
 
 
@@ -1657,7 +1776,7 @@ async def wd_list(m: Message):
             await m.answer("Заявок нет")
         return
     rows = await pool.fetch(
-        "SELECT * FROM withdrawals WHERE status='pending' ORDER BY id LIMIT 20")
+        "SELECT * FROM withdrawals WHERE status IN ('pending','check') ORDER BY id LIMIT 20")
     if not rows and not items:
         return await m.answer("Заявок нет")
     for r in rows:
@@ -1673,7 +1792,7 @@ async def wd_decide(c: CallbackQuery):
         return await c.answer()
     async with pool.acquire() as conn, conn.transaction():
         r = await conn.fetchrow(
-            "UPDATE withdrawals SET status=$1 WHERE id=$2 AND status='pending' RETURNING *",
+            "UPDATE withdrawals SET status=$1 WHERE id=$2 AND status IN ('pending','check') RETURNING *",
             status, int(wid))
         if r and status == "rejected":
             await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2",
@@ -3852,10 +3971,7 @@ async def do_item_wd(uid, body, out):
         r = await conn.fetchrow(
             "INSERT INTO item_wd(uid,gift,model,price) VALUES($1,$2,$3,$4) RETURNING *",
             uid, own["gift"], own["model"], own["price"])
-    try:
-        await bot.send_message(ADMIN_ID, wdi_card(r), reply_markup=wdi_kb(r["id"]))
-    except Exception:
-        logging.exception("не удалось уведомить админа, вывод предмета #%s", r["id"])
+    auto_start(auto_deliver("item_wd", r, send_item, wdi_card(r), wdi_kb(r["id"]), uid))
     out["note"] = f"Заявка #{r['id']} на вывод отправлена"
 
 
@@ -3868,7 +3984,7 @@ async def wdi_decide(c: CallbackQuery):
         return await c.answer()
     async with pool.acquire() as conn, conn.transaction():
         r = await conn.fetchrow(
-            "UPDATE item_wd SET status=$1 WHERE id=$2 AND status='pending' RETURNING *", status, int(wid))
+            "UPDATE item_wd SET status=$1 WHERE id=$2 AND status IN ('pending','check') RETURNING *", status, int(wid))
         if r and status == "rejected":
             await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)",
                                r["uid"], r["gift"], r["model"], r["price"])
@@ -4639,6 +4755,9 @@ async def on_startup(app: web.Application):
         "CREATE TABLE IF NOT EXISTS item_wd(id SERIAL PRIMARY KEY, uid BIGINT NOT NULL, gift TEXT NOT NULL, "
         "model TEXT NOT NULL, price BIGINT, status TEXT NOT NULL DEFAULT 'pending', "
         "created TIMESTAMPTZ NOT NULL DEFAULT now())")
+    # перезапуск во время отправки: исход неизвестен, повторять нельзя
+    for table in ("withdrawals", "item_wd"):
+        await pool.execute(f"UPDATE {table} SET status='check' WHERE status='sending'")
     app["arena_task"] = asyncio.create_task(arena_loop())
     app["rocket_task"] = asyncio.create_task(rocket_loop())
     app["gifts_task"] = asyncio.create_task(fetch_gifts())
