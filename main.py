@@ -1984,7 +1984,7 @@ async def subch_input(m: Message):
     if origin is not None and m.forward_origin.type == "channel":
         ref = origin.id
     elif parts:
-        ref = parts[0]
+        ref = next((p for p in parts if p.startswith("@")), parts[0])
         if "t.me/" in ref and "t.me/+" not in ref:
             ref = "@" + ref.rstrip("/").split("/")[-1]
         if ref.lstrip("-").isdigit():
@@ -1995,7 +1995,8 @@ async def subch_input(m: Message):
         return await m.answer("Отправьте @username или перешлите пост из канала")
     try:
         chat = await fetch_chat(ref)
-        me = await bot.get_chat_member(chat["id"], bot.id)
+        public = f"https://t.me/{chat['username']}" if chat.get("username") else ""
+        me = await channel_member(chat["id"], public, bot.id)
         if chat["type"] != "channel" or me.status not in ("administrator", "creator"):
             return await m.answer("❌ Это должен быть канал, где бот назначен админом")
         url = link or (f"https://t.me/{chat['username']}" if chat.get("username") else "")
@@ -2017,7 +2018,6 @@ async def subch_input(m: Message):
 
 
 # ---------- рассылка ----------
-BC_DRAFT: dict = {}          # uid админа -> id сообщения, ждущего подтверждения
 BC_TASKS: set = set()        # держим ссылку, чтобы задачу не удалил сборщик мусора
 
 
@@ -2030,12 +2030,11 @@ def waiting_broadcast(m: Message) -> bool:
 async def bc_input(m: Message):
     uid = m.from_user.id
     ADMIN_STATE.pop(uid, None)
-    BC_DRAFT[uid] = m.message_id
     total = await pool.fetchval("SELECT count(*) FROM users")
     await m.reply(
         f"Разослать это сообщение? Получателей в базе: {total}",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [ib("✅ Отправить", "bc:send"), ib("❌ Отмена", "bc:cancel")]]))
+            [ib("✅ Отправить", f"bc:send:{m.message_id}"), ib("❌ Отмена", "bc:cancel")]]))
 
 
 async def run_broadcast(admin_id: int, message_id: int):
@@ -2074,15 +2073,19 @@ async def bc_nav(c: CallbackQuery):
             return await c.answer("Предыдущая рассылка ещё идёт", show_alert=True)
         AWAIT_NICK.discard(uid)
         CHECK_STATE.pop(uid, None)
-        BC_DRAFT.pop(uid, None)
         ADMIN_STATE[uid] = "bc"
         await c.answer()
         return await c.message.answer("Отправьте сообщение для рассылки: текст, фото или видео.")
-    message_id = BC_DRAFT.pop(uid, None)       # pop: двойное нажатие не отправит дважды
     await c.answer()
-    await c.message.edit_reply_markup(reply_markup=None)
-    if act != "send" or message_id is None:
+    try:
+        await c.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        return                                 # кнопку уже нажали
+    if act == "cancel":
         return await c.message.answer("Рассылка отменена")
+    if not act.startswith("send:"):
+        return await c.message.answer("Кнопка устарела, создайте рассылку заново")
+    message_id = int(act.split(":")[1])
     if BC_TASKS:
         return await c.message.answer("Предыдущая рассылка ещё идёт")
     task = asyncio.create_task(run_broadcast(uid, message_id))
@@ -2374,6 +2377,35 @@ async def reg_chat(m: Message):
     await m.reply("✅ Чат добавлен в список")
 
 
+@dp.message(Command("chdiag"), F.chat.type == "private")
+async def chdiag(m: Message, command: CommandObject):
+    """/chdiag @канал — сырые ответы сервера Bot API."""
+    if not is_admin(m.from_user.id):
+        return
+    ref = (command.args or "").strip()
+    if not ref:
+        return await m.answer("Напишите: /chdiag @канал", parse_mode=None)
+
+    async def call(method, **params):
+        url = bot.session.api.api_url(token=TOKEN, method=method)
+        try:
+            async with http.post(url, json=params, timeout=aiohttp.ClientTimeout(total=20)) as r:
+                return await r.json(content_type=None)
+        except Exception as e:
+            return {"ok": False, "description": type(e).__name__}
+
+    chat = await call("getChat", chat_id=ref)
+    info = chat.get("result") or {}
+    lines = [f"getChat({ref}): {info.get('id') if chat.get('ok') else chat.get('description')}"]
+    ids = [ref] + ([info["id"]] if info.get("id") else [])
+    for cid in ids:
+        for who_, uid in (("бот", bot.id), ("вы", m.from_user.id)):
+            r = await call("getChatMember", chat_id=cid, user_id=uid)
+            res = r["result"].get("status") if r.get("ok") else r.get("description")
+            lines.append(f"getChatMember({cid}, {who_}): {res}")
+    await m.answer("\n".join(lines), parse_mode=None)
+
+
 @dp.message(F.chat.type == "private", F.text, waiting_admin)
 async def admin_input(m: Message):
     uid = m.from_user.id
@@ -2636,6 +2668,17 @@ async def fetch_chat(ref) -> dict:
     return data["result"]
 
 
+async def channel_member(chat_id, url: str, uid: int):
+    """getChatMember по ID, а если сервер его не принимает — по @username из ссылки."""
+    try:
+        return await bot.get_chat_member(chat_id, uid)
+    except Exception:
+        mt = re.fullmatch(r"https://t\.me/(\w+)/?", url)
+        if not mt:
+            raise
+        return await bot.get_chat_member("@" + mt[1], uid)
+
+
 async def load_channels():
     CHANNELS[:] = await pool.fetch("SELECT chat_id, title, url FROM sub_channels ORDER BY title")
     SUB_OK.clear()
@@ -2664,7 +2707,7 @@ async def missing_channels(uid: int) -> list:
     missing = []
     for ch in list(CHANNELS):
         try:
-            mem = await bot.get_chat_member(ch["chat_id"], uid)
+            mem = await channel_member(ch["chat_id"], ch["url"], uid)
         except Exception as e:
             # бот потерял админку: не блокируем всех, но пишем в лог
             logging.warning("sub check failed for %s: %s", ch["chat_id"], e)
