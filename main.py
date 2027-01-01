@@ -1649,25 +1649,20 @@ async def send_stars(r, sent: list):
         sent.append(g["star_count"])
 
 
-def match_gift(r, gifts: list) -> str:
-    """id подарка на форке: тот же id, а если его нет, то тот же эмодзи и та же цена."""
-    for g in gifts:
-        if str(g["id"]) == r["model"]:
-            return str(g["id"])
-    emoji = GIFTS.get(r["model"], {}).get("emoji")
-    for g in gifts:
-        if (emoji and r["price"] == g["star_count"] * 100 and not g.get("total_count")
-                and g.get("sticker", {}).get("emoji", "").rstrip("\ufe0f") == emoji.rstrip("\ufe0f")):
-            return str(g["id"])
-    have = ", ".join(f"{g.get('sticker', {}).get('emoji', '?')} {g['star_count']}⭐" for g in gifts[:30])
-    raise Manual(f"на форке нет такого подарка. Есть: {have or 'ничего'}")
-
-
 async def send_item(r, sent: list):
     if r["price"] and r["price"] > AUTO_WD_MAX * 100:
         raise Manual("предмет дороже лимита AUTO_WD_MAX")
     if r["gift"] == "__gift":
-        await raw_api("sendGift", user_id=r["uid"], gift_id=match_gift(r, await fork_gifts()))
+        # какой именно подарок придёт, неважно: главное та же стоимость
+        stars = (r["price"] or 0) // 100
+        gifts = [g for g in await fork_gifts() if not g.get("total_count")]
+        same = [g for g in gifts if str(g["id"]) == r["model"]] or [g for g in gifts if g["star_count"] == stars]
+        plan = same[:1] or (split_stars(stars, gifts) if stars > 0 else None)
+        if not plan or len(plan) > 20:
+            raise Manual("на форке не набрать подарками эту стоимость")
+        for g in plan:
+            await raw_api("sendGift", user_id=r["uid"], gift_id=g["id"])
+            sent.append(g["star_count"])
         return
     conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
     if not conn_id:
@@ -3885,41 +3880,23 @@ GIFTS = {}   # id -> {"cents": цена, "emoji": ...}: обычные пода�
 
 
 async def fetch_gifts():
-    """Список и стикеры подарков. На форке берём его собственный каталог, чтобы id совпадали при выдаче."""
+    """Список и стикеры подарков берём у официального Bot API: форк может их не знать."""
     token = os.environ.get("ANIM_BOT_TOKEN") or TOKEN
     api = f"https://api.telegram.org/bot{token}/"
     ANIM_DIR.mkdir(exist_ok=True)
-
-    async def save_sticker(file_id, path):
-        if STARS_ON:
-            file_path = (await raw_api("getFile", file_id=file_id))["file_path"]
-            url = bot.session.api.file_url(TOKEN, file_path)
-        else:
-            async with http.get(api + "getFile", params={"file_id": file_id}) as r:
-                file_path = (await r.json())["result"]["file_path"]
-            url = f"https://api.telegram.org/file/bot{token}/{file_path}"
-        async with http.get(url) as r:
-            r.raise_for_status()
-            path.write_bytes(await r.read())
-
     while True:
         try:
-            if STARS_ON:
-                gifts = await fork_gifts()
-            else:
-                async with http.get(api + "getAvailableGifts") as r:
-                    gifts = (await r.json())["result"]["gifts"]
+            async with http.get(api + "getAvailableGifts") as r:
+                gifts = (await r.json())["result"]["gifts"]
             for g in gifts:
-                if g.get("remaining_count") == 0:
-                    continue
-                sticker = g.get("sticker") or {}
-                GIFTS[str(g["id"])] = {"cents": g["star_count"] * 100, "emoji": sticker.get("emoji", "🎁")}
                 path = ANIM_DIR / f"g_{g['id']}.tgs"
-                if not path.exists() and sticker.get("file_id"):
-                    try:      # без картинки подарок всё равно доступен
-                        await save_sticker(sticker["file_id"], path)
-                    except Exception as e:
-                        logging.warning("стикер подарка не загружен: %s", type(e).__name__)
+                if not path.exists():
+                    async with http.get(api + "getFile", params={"file_id": g["sticker"]["file_id"]}) as r:
+                        file_path = (await r.json())["result"]["file_path"]
+                    async with http.get(f"https://api.telegram.org/file/bot{token}/{file_path}") as r:
+                        r.raise_for_status()
+                        path.write_bytes(await r.read())
+                GIFTS[str(g["id"])] = {"cents": g["star_count"] * 100, "emoji": g["sticker"].get("emoji", "🎁")}
         except Exception as e:
             # текст ошибки не пишем: в адресе запроса есть токен
             logging.warning("подарки не загружены: %s", type(e).__name__)
