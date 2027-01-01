@@ -3441,6 +3441,47 @@ async def cmd_app(m: Message):
         inline_keyboard=[[InlineKeyboardButton(text="Открыть", web_app=WebAppInfo(url=base + "/app"))]]))
 
 
+# ---------- оригинальные .tgs анимации Telegram ----------
+ANIM_DIR = Path(__file__).with_name("anim")
+
+
+def anim_names(game):
+    """Имена файлов в порядке стикеров набора (core.telegram.org/api/dice)."""
+    if game != "slots":                      # 0 = превью, дальше номер = значение
+        return [f"{game}{i}" for i in range(GAMES[game]["size"] + 1)]
+    names = ["bg", "bg_win", "lever"]
+    for r in (1, 2, 3):
+        names += [f"r{r}_{s}" for s in ("win", "seven", "bar", "grape", "lemon")] + [f"spin{r}"]
+    return names
+
+
+async def fetch_anim():
+    """Скачивает анимации через MTProto. Нужны API_ID и API_HASH с my.telegram.org."""
+    api_id, api_hash = os.environ.get("API_ID"), os.environ.get("API_HASH")
+    if not (api_id and api_hash):
+        logging.warning("API_ID/API_HASH не заданы: мини-апп покажет свои SVG-анимации")
+        return
+    try:
+        from telethon import TelegramClient, functions, types
+        from telethon.sessions import MemorySession
+        client = TelegramClient(MemorySession(), int(api_id), api_hash)
+        await client.start(bot_token=os.environ.get("ANIM_BOT_TOKEN") or TOKEN)
+        try:
+            for gkey, game in GAMES.items():
+                names = anim_names(gkey)
+                if all((ANIM_DIR / f"{x}.tgs").exists() for x in names):
+                    continue
+                pack = await client(functions.messages.GetStickerSetRequest(
+                    stickerset=types.InputStickerSetDice(game["emoji"]), hash=0))
+                for name, doc in zip(names, pack.documents):
+                    await client.download_media(doc, file=str(ANIM_DIR / f"{name}.tgs"))
+                logging.info("anim %s: %s файлов", gkey, len(pack.documents))
+        finally:
+            await client.disconnect()
+    except Exception:
+        logging.exception("не удалось скачать анимации")
+
+
 async def on_startup(app: web.Application):
     global pool, http
     pool = await asyncpg.create_pool(DATABASE_URL, min_size=0, max_size=5,
@@ -3461,6 +3502,7 @@ async def on_startup(app: web.Application):
     app["keepalive_task"] = asyncio.create_task(keepalive_loop())
     app["live_task"] = asyncio.create_task(live_loop())
     app["tour_task"] = asyncio.create_task(tour_loop())
+    app["anim_task"] = asyncio.create_task(fetch_anim())
 
 
 async def on_shutdown(app: web.Application):
@@ -3480,9 +3522,8 @@ def main():
     app.router.add_get("/", lambda r: web.Response(text="ok"))   # health check
     app.router.add_get("/app", lambda r: web.FileResponse(Path(__file__).with_name("webapp.html")))
     app.router.add_post("/api/play", webapp_play)
-    anim = Path(__file__).with_name("anim")
-    if anim.is_dir():
-        app.router.add_static("/anim/", anim)
+    ANIM_DIR.mkdir(exist_ok=True)
+    app.router.add_static("/anim/", ANIM_DIR)
     app.router.add_get("/checkimg/{cents}_{n}.jpg", check_image_handler)
     SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=SECRET).register(
         app, path=WEBHOOK_PATH)

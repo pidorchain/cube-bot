@@ -17,3 +17,9 @@ services:
         sync: false          # строка подключения Neon (neon.com)
       - key: BOT_API_URL
         value: https://31.76.29.36:8081
+      - key: API_ID
+        sync: false          # my.telegram.org
+      - key: API_HASH
+        sync: false
+      - key: ANIM_BOT_TOKEN
+        sync: false          # бот из официального @BotFather, только для анимаций

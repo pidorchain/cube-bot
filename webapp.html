@@ -149,7 +149,8 @@ function confetti(){
       {duration:1200+Math.random()*1200}).onfinish=()=>e.remove();}
 }
 async function slotAnim(reels){
-  const names=['bg','lever',...reels.flatMap((s,i)=>['spin'+(i+1),'r'+(i+1)+'_'+N[s]])];
+  const win=reels.every(s=>s==3);
+  const names=[win?'bg_win':'bg','lever',...reels.flatMap((s,i)=>['spin'+(i+1),'r'+(i+1)+'_'+(win?'win':N[s])])];
   const d=await Promise.all(names.map(load)), st=$('stage'); st.innerHTML='';
   if(d.every(Boolean)){                       // оригинальные слои Telegram
     play(layer(),d[0],false); play(layer(),d[1],false);
@@ -219,6 +220,8 @@ async function mode(g,n=1){
   if(g=='slots') $('stage').innerHTML='<div class="reels">'+'<div class="reel"><div class="strip"><div>7️⃣</div></div></div>'.repeat(3)+'</div>';
   else svg(SCENE[g]());
   lock(true);
+  const idle=g=='slots'?null:await load(g+'0');
+  if(idle){$('stage').innerHTML='';play(layer(),idle,true)}
   let r;
   try{r=await api(null)}catch(e){r={error:'Нет связи'}}
   lock(false);
