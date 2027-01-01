@@ -132,7 +132,7 @@ nav .mid,nav .mid.on{flex:0 0 66px;height:66px;margin:-14px 4px -6px;border-radi
 <button id="animbtn"></button><button id="wdopen">Вывести</button>
 <span class="pill"><span class="usd">⭐</span><span id="bal">…</span> <button id="plus">+</button></span></header>
 <div id="feed" aria-label="Последние ставки" hidden></div>
-<main id="home" class="winter-home"><section id="winter-hero"><div class="winter-copy"><h1>Зимняя<br>Арена</h1><p>Игра против других игроков</p><button onclick="openGame('arena')">Играть</button></div><img class="winter-santa" src="assets/hero-santa-BNKzjz-J.webp"><img class="winter-scene" src="assets/hero-night-DIsi6_A5.webp"></section><div class="winter-cases"><button class="winter-card" onclick="openGame('mines')"><b>Мины</b><small>Открывайте клетки</small><img src="assets/case-cat-hero-Bi60lL3j.webp"></button><button class="winter-card friends" onclick="tab(4)"><b>Мини-игры</b><small>Кубик и спорт</small><img src="assets/case-bears-hero-B0axkarQ.webp"></button></div><button class="winter-slot" onclick="openGame('slots')"><span><b>Слоты</b><small>Три барабана</small></span><img src="assets/slot-machine-CAq8sB5Z.webp"></button><div class="winter-games"><button onclick="openGame('rocket')"><b>Ракетка</b><img src="assets/rocket-ship-BTm9AHuk.webp"></button><button onclick="openGame('arena')"><b>Арена</b><img src="assets/arena-pot-CfvI9Pr4.webp"></button><button onclick="openGame('upgrade')"><b>Апгрейд</b><img src="assets/upgrade-genie-CfZWPdXb.webp"></button></div></main>
+<main id="home" class="winter-home"><section id="winter-hero"><div class="winter-copy"><h1>Зимняя<br>Арена</h1><p>Игра против других игроков</p><button onclick="openGame('arena')">Играть</button></div><img class="winter-santa" src="assets/hero-santa-BNKzjz-J.webp"><img class="winter-scene" src="assets/hero-night-DIsi6_A5.webp"></section><div class="gtiles"><button class="gt t-rocket" onclick="openGame('rocket')"><b>Ракетка</b><img class="bg" src="assets/rocket-back-u0rZ5bb0.webp" alt=""><img class="ship" src="assets/rocket-ship-BTm9AHuk.webp" alt=""></button><button class="gt t-arena" onclick="openGame('arena')"><b>Арена</b><img class="bg" src="assets/arena-back-CXZ-opWX.webp" alt=""><img class="hare" src="assets/arena-hare-DW0t4hRx.webp" alt=""><img class="pot" src="assets/arena-pot-CfvI9Pr4.webp" alt=""><img class="snake" src="assets/arena-snake-jIv0KZZx.webp" alt=""></button><button class="gt t-up" onclick="openGame('upgrade')"><b>Апгрейд</b><img class="bg" src="assets/upgrade-back-DMdvVPrg.webp" alt=""><img class="genie" src="assets/upgrade-genie-CfZWPdXb.webp" alt=""><img class="heart" src="assets/upgrade-heart-BHvhyWnh.webp" alt=""></button><button class="gt t-mines" onclick="openGame('mines')"><b>Мины</b><img class="bg" src="assets/mines-back-CYbv0g4u.webp" alt=""><img class="cat" src="assets/mines-cat-CwL5WdBP.webp" alt=""></button><button class="gt t-slots" onclick="openGame('slots')"><b>Слоты</b><img class="bg" src="assets/slots-back-D4nWsKhP.webp" alt=""></button><button class="gt t-mini" onclick="tab(4)"><b>Мини-игры</b><img class="bear" src="assets/case-bears-hero-B0axkarQ.webp" alt=""></button></div></main>
 <main id="mini" hidden><div class="title"><button class="link" onclick="tab(0)">‹ Назад</button><h2>Мини-игры</h2><span></span></div><div id="minigrid"><button class="gc " style="--a:#ffb02e;--b:#d96a0b" onclick="openGame('slots')"><b>Слоты</b><i aria-hidden="true" data-e="slots">🎰</i></button><button class="gc " style="--a:#ff5a6e;--b:#b81e46" onclick="openGame('dice')"><b>Кубик</b><i aria-hidden="true" data-e="dice">🎲</i></button><button class="gc " style="--a:#3fbf5f;--b:#17753a" onclick="openGame('soccer')"><b>Футбол</b><i aria-hidden="true" data-e="soccer">⚽</i></button><button class="gc " style="--a:#ff8a3d;--b:#c2450f" onclick="openGame('basket')"><b>Баскетбол</b><i aria-hidden="true" data-e="basket">🏀</i></button><button class="gc " style="--a:#e0489b;--b:#8f1d63" onclick="openGame('darts')"><b>Дартс</b><i aria-hidden="true" data-e="darts">🎯</i></button><button class="gc " style="--a:#2b7bff;--b:#163ba8" onclick="openGame('bowl')"><b>Боулинг</b><i aria-hidden="true" data-e="bowl">🎳</i></button></div></main>
 <main id="games" hidden>
 <div class="title"><button class="link" onclick="tab(EXTRA[game]?0:4)">‹ Назад</button><h2 id="title"></h2><span></span></div>
@@ -939,3 +939,42 @@ window.fetch=async(...a)=>{const r=await raw(...a); if(r.status==403){const d=aw
 box.textContent='Проверяем подписку…'; check();
 });
 </script>
+<style>
+/* Единые кнопки и панели по референсу */
+:root{--card:#161e31;--line:#ffffff12;--blue:#1b84ff}
+/* без боковых полос на планшете */
+body,body:has(#games:not([hidden])){max-width:none!important;padding-left:max(14px,calc(50% - 260px))!important;padding-right:max(14px,calc(50% - 260px))!important}
+button{border:0;font-weight:600;background:#0b0f1b}
+button:disabled{opacity:.45}
+.card,#nfts .card{background:#161e31!important;border:1px solid #ffffff12;border-radius:24px}
+.card button:not(.main):not(.on):not(.slot){background:#0b0f1b}
+.card button:not(.main):not(.slot){border-radius:99px;min-height:44px;padding-left:16px;padding-right:16px}
+.card button+button:not(.slot){margin-left:6px}
+#nfts .card button{margin-left:0}
+button.main,#go{background:#1b84ff!important;color:#fff!important;border:0;border-radius:99px;padding:17px;font-size:17px;font-weight:700}
+input{background:#0b0f1b!important;border:0!important;border-radius:99px!important;padding:15px 20px!important}
+#ownok{border-radius:99px}
+/* таблица призов слотов: это не кнопки */
+body.s-slots #picks{grid-template-columns:1fr!important;gap:0!important}
+body.s-slots #picks button{display:flex;justify-content:space-between;align-items:center;background:none!important;border-top:1px solid #ffffff12;border-radius:0!important;opacity:1;transform:none;pointer-events:none}
+body.s-slots #picks b{display:inline;color:#fff;background:#0b0f1b;border-radius:99px;padding:5px 12px}
+</style>
+<style>
+/* Плитки игр на главной по референсу */
+.gtiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.gtiles .gt{position:relative;overflow:hidden;aspect-ratio:1.19;padding:0;border:1px solid #fff2;border-radius:26px;container-type:inline-size}
+.gt b{position:absolute;z-index:2;left:8%;top:9cqw;font:700 10cqw/1 Unbounded,sans-serif;color:#fff}
+.gt img{position:absolute;pointer-events:none}
+.gt .bg{left:0;bottom:0;width:100%}
+.gtiles .t-rocket{grid-row:span 2;aspect-ratio:auto;background:linear-gradient(150deg,#7b35e0,#351a8f)}
+.gtiles .t-arena{background:linear-gradient(150deg,#2a7cff,#1238b0)}
+.gtiles .t-up{background:linear-gradient(150deg,#1fd17f,#08784a)}
+.gtiles .t-mines{background:linear-gradient(150deg,#22c0e8,#0a62a8)}
+.gtiles .t-slots{background:linear-gradient(150deg,#ffae28,#e5640c)}
+.gtiles .t-mini{grid-column:span 2;aspect-ratio:3.2;background:linear-gradient(150deg,#ee436b,#a91d52)}
+.t-rocket .ship{width:90%;left:5%;bottom:18%}
+.t-arena .hare{width:28%;left:7%;bottom:23%}.t-arena .pot{width:33%;left:34%;bottom:21%}.t-arena .snake{width:27%;right:7%;bottom:23%}
+.t-up .genie{width:24%;left:25%;bottom:33%}.t-up .heart{width:36%;right:5%;bottom:38%}
+.t-mines .cat{width:43%;left:8%;bottom:17%}
+.t-mini b{top:12cqw;left:5%;font-size:5.5cqw}.t-mini .bear{height:100%;right:5%;bottom:0}
+</style>
