@@ -2738,6 +2738,15 @@ async def missing_channels(uid: int) -> list:
                                          "user not found", "member not found")):
                 missing.append(ch)
                 continue
+            # этот сервер отвечает BAD_REQUEST на неподписанного; убеждаемся, что сам бот канал видит
+            if "BAD_REQUEST" in str(e):
+                try:
+                    me = await channel_member(ch["chat_id"], ch["url"], bot.id)
+                    if me["status"] == "administrator":
+                        missing.append(ch)
+                        continue
+                except Exception:
+                    pass
             # бот потерял админку: не блокируем всех, но пишем в лог
             logging.warning("sub check failed for %s: %s", ch["chat_id"], e)
             continue
