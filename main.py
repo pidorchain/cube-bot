@@ -1994,13 +1994,13 @@ async def subch_input(m: Message):
     else:
         return await m.answer("Отправьте @username или перешлите пост из канала")
     try:
-        chat = await bot.get_chat(ref)
-        me = await bot.get_chat_member(chat.id, bot.id)
-        if chat.type != "channel" or me.status not in ("administrator", "creator"):
+        chat = await fetch_chat(ref)
+        me = await bot.get_chat_member(chat["id"], bot.id)
+        if chat["type"] != "channel" or me.status not in ("administrator", "creator"):
             return await m.answer("❌ Это должен быть канал, где бот назначен админом")
-        url = link or (f"https://t.me/{chat.username}" if chat.username else "")
+        url = link or (f"https://t.me/{chat['username']}" if chat.get("username") else "")
         if not url:
-            url = (await bot.create_chat_invite_link(chat.id)).invite_link
+            url = (await bot.create_chat_invite_link(chat["id"])).invite_link
     except Exception as e:
         logging.warning("add channel failed: %s", e)
         return await m.answer(
@@ -2009,7 +2009,7 @@ async def subch_input(m: Message):
     await pool.execute(
         "INSERT INTO sub_channels(chat_id, title, url) VALUES($1,$2,$3) "
         "ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title, url=EXCLUDED.url",
-        chat.id, chat.title or str(chat.id), url)
+        chat["id"], chat.get("title") or str(chat["id"]), url)
     await load_channels()
     ADMIN_STATE.pop(m.from_user.id, None)
     text, kb = await channels_screen()
@@ -2117,24 +2117,24 @@ async def poll_kb(poll_id, options):
         for i, (c, n) in enumerate(options)])
 
 
-async def send_to_chats(text, kb):
+async def send_to_users(text, kb):
     ok = failed = 0
-    for r in await pool.fetch("SELECT chat_id FROM chats WHERE active"):
+    for r in await pool.fetch("SELECT id FROM users"):
         for _ in range(3):
             try:
-                await bot.send_message(r["chat_id"], text, reply_markup=kb, parse_mode=None)
+                await bot.send_message(r["id"], text, reply_markup=kb, parse_mode=None)
                 ok += 1
                 break
             except TelegramRetryAfter as e:
                 await asyncio.sleep(e.retry_after + 1)
             except Exception as e:
-                logging.info("poll send to %s failed: %s", r["chat_id"], e)
+                logging.info("poll send to %s failed: %s", r["id"], e)
                 failed += 1
                 break
         else:
             failed += 1
-        await asyncio.sleep(0.1)
-    return f"Чатов: отправлено {ok}, не отправлено {failed}"
+        await asyncio.sleep(0.05)
+    return f"Игрокам в личку: отправлено {ok}, не отправлено {failed}"
 
 
 @dp.callback_query(F.data.startswith("vote:"))
@@ -2169,7 +2169,7 @@ async def poll_input(m: Message):
     POLL_DRAFT[m.from_user.id] = m.text
     preview = "\n".join(f"{fmt(c)} $ × {n} = {fmt(c * n)} $" for c, n in options)
     await m.answer(preview, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-        [ib("✅ Разослать по чатам", "poll:send"), ib("❌ Отмена", "poll:cancel")]]))
+        [ib("✅ Разослать игрокам", "poll:send"), ib("❌ Отмена", "poll:cancel")]]))
 
 
 @dp.callback_query(F.data.startswith("poll:"))
@@ -2195,7 +2195,7 @@ async def poll_nav(c: CallbackQuery):
         if act == "cancel" or not text or active:
             return await say("Отменено")
         poll_id = await pool.fetchval("INSERT INTO polls(options) VALUES($1) RETURNING id", text)
-        report = await send_to_chats("🗳 Какой чек раздать? Голосуйте!",
+        report = await send_to_users("🗳 Какой чек раздать? Голосуйте!",
                                      await poll_kb(poll_id, parse_options(text)))
         return await say(report)
     if act == "end":
@@ -2218,7 +2218,7 @@ async def poll_nav(c: CallbackQuery):
                              "Выдайте себе через «Выдать валюту» и нажмите «Завершить» снова.")
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
             text=f"Получить {fmt(cents)} $", url=await check_link(code))]])
-        report = await send_to_chats(
+        report = await send_to_users(
             f"🏁 Победил чек: {fmt(cents)} $ × {n} активаций. Кто успел, тот получил!", kb)
         await say(report)
 
@@ -2360,6 +2360,18 @@ async def tour_input(m: Message):
             await set_setting(conn, "tour_week", week_start(1).date().isoformat())
     ADMIN_STATE.pop(m.from_user.id, None)
     await m.answer("✅ Сохранено", reply_markup=admin_kb())
+
+
+@dp.message(Command("reg"), F.chat.type.in_({"group", "supergroup"}))
+async def reg_chat(m: Message):
+    """Админ бота добавляет чат в список для голосований."""
+    if not is_admin(m.from_user.id):
+        return
+    await pool.execute(
+        "INSERT INTO chats(chat_id, title, owner) VALUES($1,$2,$3) "
+        "ON CONFLICT(chat_id) DO UPDATE SET active=TRUE, title=EXCLUDED.title",
+        m.chat.id, m.chat.title, m.from_user.id)
+    await m.reply("✅ Чат добавлен в список")
 
 
 @dp.message(F.chat.type == "private", F.text, waiting_admin)
@@ -2613,6 +2625,17 @@ PENDING_START: dict = {}       # uid -> /start с реф. ссылкой, при
 CHANNELS: list = []            # кэш таблицы sub_channels
 
 
+async def fetch_chat(ref) -> dict:
+    """getChat без разбора aiogram: сервер из BOT_API_URL отдаёт не все обязательные поля."""
+    url = bot.session.api.api_url(token=TOKEN, method="getChat")
+    async with http.post(url, json={"chat_id": ref},
+                         timeout=aiohttp.ClientTimeout(total=20)) as r:
+        data = await r.json(content_type=None)
+    if not data.get("ok"):
+        raise RuntimeError(data.get("description", "getChat failed"))
+    return data["result"]
+
+
 async def load_channels():
     CHANNELS[:] = await pool.fetch("SELECT chat_id, title, url FROM sub_channels ORDER BY title")
     SUB_OK.clear()
@@ -2622,12 +2645,12 @@ async def seed_channels():
     """Один раз переносит канал из REQUIRED_CHANNEL в базу."""
     if REQUIRED_CHANNEL and not await pool.fetchval("SELECT 1 FROM settings WHERE key='sub_seeded'"):
         try:
-            chat = await bot.get_chat(REQUIRED_CHANNEL)
-            url = SUB_URL or (f"https://t.me/{chat.username}" if chat.username else "")
-            url = url or (await bot.create_chat_invite_link(chat.id)).invite_link
+            chat = await fetch_chat(REQUIRED_CHANNEL)
+            url = SUB_URL or (f"https://t.me/{chat['username']}" if chat.get("username") else "")
+            url = url or (await bot.create_chat_invite_link(chat["id"])).invite_link
             await pool.execute(
                 "INSERT INTO sub_channels(chat_id, title, url) VALUES($1,$2,$3) "
-                "ON CONFLICT DO NOTHING", chat.id, chat.title or str(chat.id), url)
+                "ON CONFLICT DO NOTHING", chat["id"], chat.get("title") or str(chat["id"]), url)
             await pool.execute("INSERT INTO settings VALUES('sub_seeded','1') ON CONFLICT DO NOTHING")
         except Exception as e:
             logging.warning("seed channel failed: %s", e)
@@ -3257,8 +3280,8 @@ async def on_startup(app: web.Application):
                                      max_inactive_connection_lifetime=60,
                                      statement_cache_size=0)
     await pool.execute(SCHEMA)
-    await seed_channels()
     http = aiohttp.ClientSession()
+    await seed_channels()
     try:                                            # меню команд не критично для работы
         await bot.set_my_commands(COMMANDS["ru"])                   # по умолчанию
         await bot.set_my_commands(COMMANDS["en"], language_code="en")
