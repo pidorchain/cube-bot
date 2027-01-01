@@ -98,9 +98,12 @@ STAR_MAX = 10000              # потолок за один счёт (в звё
 EDGE_EST, RB_PCT = 0.05, 0.15
 RB_UNITS_PER_CENT = round(EDGE_EST * RB_PCT * 10000)      # 75 на каждый цент ставки
 RB_UNIT = 10000
+# Кешбэк: CB_PCT от проигрыша за сутки (UTC), но не больше CB_CAP от ставок за эти сутки
+CB_PCT = float(os.environ.get("CB_PCT", "0.12"))
+CB_CAP = float(os.environ.get("CB_CAP", "0.01"))
 CHECK_MIN_C, CHECK_MAX_C, CHECK_MAX_N = 500, 5_000_000, 1000
-REF_PCT = 0.50                    # доля реферера от оценочной прибыли казино
-REF_UNITS_PER_CENT = round(EDGE_EST * REF_PCT * 10000)    # 250 на каждый цент ставки
+REF_PCT = 0.20                    # доля реферера от оценочной прибыли казино: 1% от ставки
+REF_UNITS_PER_CENT = round(EDGE_EST * REF_PCT * 10000)    # 100 на каждый цент ставки
 
 RTP = 0.96          # возврат игрокам; 1 - RTP = преимущество заведения
 MAX_MULT = float(os.environ.get("MAX_MULT", "20"))   # потолок множителя выигрыша (xN)
@@ -150,7 +153,7 @@ TXT = {
                     "Еженедельный бонус - 7%\nЕжемесячный бонус - 3%\n\n"
                     "<b>Пример:</b> <i>игрок сделал 100 ⭐ оборота, комиссия за выигрыш 5%, "
                     "казино заработало 5 ⭐. От этой прибыли бонусами вернётся 2 ⭐ (40%)</i>",
-        "k_rakeback": "Рейкбек", "k_refbonus": "Реф. доход",
+        "k_rakeback": "Рейкбек", "k_refbonus": "Реф. доход", "k_cashback": "Кешбэк",
         "k_take": "Списание", "k_check_out": "Создан чек", "k_check_in": "Чек", "k_check_back": "Возврат чека",
         "checks_text": "🧾 Создайте чек или мульти-чек для мгновенной отправки средств "
                        "любому игроку или группе пользователей.\n\n"
@@ -185,7 +188,7 @@ TXT = {
         "top_upd": "Обновление каждые 5 мин. UTC+0",
         "top_you": "👤 Ваш оборот: {t} ⭐, место в топе: {n}",
         "top_empty": "Пока никого нет", "top_anon": "Аноним",
-        "ref_text": "🤝 Зарабатывайте 50% с каждой ставки от прибыли казино!\n\n"
+        "ref_text": "🤝 Зарабатывайте 1% с каждой ставки друга!\n\n"
                     "🔗 Ваша реф. ссылка:\n<code>{link}</code>\n\n"
                     "👥 Приглашено: {n}\n💰 Общий доход: {total} ⭐\n💵 Доступно: {avail} ⭐",
         "ref_invite": "Отправить приглашение", "ref_copy": "Копировать реф. ссылку",
@@ -193,10 +196,9 @@ TXT = {
         "ref_invite_text": "Играй в кубики со мной!",
         "ref_list_title": "👥 Ваши рефералы (по обороту, до 20)",
         "ref_list_empty": "Пока никого нет", "ref_anon": "Аноним",
-        "ref_more": "🤝 Реф. программа\n\nПриглашайте друзей по своей ссылке и получайте 50% от "
-                    "прибыли казино с каждой их ставки.\n\n"
-                    "<b>Пример:</b> <i>друг сделал 100 ⭐ оборота, казино заработало 5 ⭐ — "
-                    "вам начислится 2.5 ⭐ (50%)</i>",
+        "ref_more": "🤝 Реф. программа\n\nПриглашайте друзей по своей ссылке и получайте 1% "
+                    "с каждой их ставки.\n\n"
+                    "<b>Пример:</b> <i>друг сделал 100 ⭐ оборота — вам начислится 1 ⭐</i>",
         "back2": "<< Назад",
         "name_text": "🕵️ Выберите имя, которое будет отображаться в топе. Крупные ставки "
                      "публикуются в отдельном канале и видны всем!",
@@ -262,7 +264,7 @@ TXT = {
         "wd_paid": "✅ Вывод #{id} на {a} ⭐ выплачен.",
         "wd_rejected": "❌ Вывод #{id} отклонён, {a} ⭐ возвращены на баланс.",
         "k_spin": "Бонус спин",
-        "earn_text": "🤑 Зарабатывай на чатах 50% с прибыли казино!\n\n"
+        "earn_text": "🤑 Зарабатывай на чатах: 1% с каждой ставки!\n\n"
                      "Новые пользователи, которые не заходили в бота, автоматически "
                      "становятся вашими рефералами, как только вступят в чат.",
         "earn_chats": "💬 Ваши чаты (рефералов из чата):",
@@ -329,7 +331,7 @@ TXT = {
                     "Weekly bonus - 7%\nMonthly bonus - 3%\n\n"
                     "<b>Example:</b> <i>a player made 100 ⭐ turnover, win commission 5%, "
                     "the casino earned 5 ⭐. From that profit 2 ⭐ (40%) returns as bonuses</i>",
-        "k_rakeback": "Rakeback", "k_refbonus": "Referral income",
+        "k_rakeback": "Rakeback", "k_refbonus": "Referral income", "k_cashback": "Cashback",
         "k_take": "Debit", "k_check_out": "Check created", "k_check_in": "Check", "k_check_back": "Check refund",
         "checks_text": "🧾 Create a check or multi-check to instantly send funds to any "
                        "player or a group of users.\n\n"
@@ -364,7 +366,7 @@ TXT = {
         "top_upd": "Updated every 5 min. UTC+0",
         "top_you": "👤 Your turnover: {t} ⭐, place in top: {n}",
         "top_empty": "Nobody yet", "top_anon": "Anonymous",
-        "ref_text": "🤝 Earn 50% of the casino's profit from every bet!\n\n"
+        "ref_text": "🤝 Earn 1% of every bet your friends make!\n\n"
                     "🔗 Your referral link:\n<code>{link}</code>\n\n"
                     "👥 Invited: {n}\n💰 Total income: {total} ⭐\n💵 Available: {avail} ⭐",
         "ref_invite": "Send invitation", "ref_copy": "Copy referral link",
@@ -372,10 +374,9 @@ TXT = {
         "ref_invite_text": "Play dice with me!",
         "ref_list_title": "👥 Your referrals (by turnover, up to 20)",
         "ref_list_empty": "Nobody yet", "ref_anon": "Anonymous",
-        "ref_more": "🤝 Referral program\n\nInvite friends with your link and get 50% of the "
-                    "casino's profit from each of their bets.\n\n"
-                    "<b>Example:</b> <i>a friend made 100 ⭐ turnover, the casino earned 5 ⭐ — "
-                    "you get 2.5 ⭐ (50%)</i>",
+        "ref_more": "🤝 Referral program\n\nInvite friends with your link and get 1% "
+                    "of each of their bets.\n\n"
+                    "<b>Example:</b> <i>a friend made 100 ⭐ turnover — you get 1 ⭐</i>",
         "back2": "<< Back",
         "name_text": "🕵️ Choose the name shown in the top. Big bets are published "
                      "in a separate channel and visible to everyone!",
@@ -439,7 +440,7 @@ TXT = {
         "wd_paid": "✅ Withdrawal #{id} for {a} ⭐ has been paid.",
         "wd_rejected": "❌ Withdrawal #{id} was rejected, {a} ⭐ returned to your balance.",
         "k_spin": "Bonus spin",
-        "earn_text": "🤑 Earn from chats: 50% of the casino's profit!\n\n"
+        "earn_text": "🤑 Earn from chats: 1% of every bet!\n\n"
                      "New users who have never opened the bot automatically become "
                      "your referrals as soon as they join the chat.",
         "earn_chats": "💬 Your chats (referrals from the chat):",
@@ -691,6 +692,8 @@ CREATE TABLE IF NOT EXISTS chats(
 );
 CREATE INDEX IF NOT EXISTS chats_owner_idx ON chats(owner);
 CREATE INDEX IF NOT EXISTS users_referrer_idx ON users(referrer);
+CREATE TABLE IF NOT EXISTS cb_item(user_id BIGINT NOT NULL, amount BIGINT NOT NULL,
+    created TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS tx(
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL,
@@ -1102,6 +1105,32 @@ async def screen_ref(ev, uid):
     rows += [[ib(T(lang, "more_btn"), "refmore")], [ib(T(lang, "back"), "m:main")]]
     await show(ev, T(lang, "ref_text", link=link, n=row["n"], total=fmt(total), avail=fmt(avail)),
                InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+async def cashback_avail(conn, uid) -> int:
+    """Сколько кешбэка (в центах) можно забрать за сегодня."""
+    day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    r = await conn.fetchrow(
+        "SELECT COALESCE(-SUM(amount) FILTER (WHERE kind IN ('bet','refund')), 0)::bigint AS bets, "
+        "COALESCE(SUM(amount) FILTER (WHERE kind='win'), 0)::bigint AS wins, "
+        "COALESCE(SUM(amount) FILTER (WHERE kind='cashback'), 0)::bigint AS got "
+        "FROM tx WHERE user_id=$1 AND created >= $2", uid, day)
+    # выигрыши подарками в tx не попадают, поэтому учитываются отдельно
+    items = await conn.fetchval("SELECT COALESCE(SUM(amount), 0)::bigint FROM cb_item "
+                                "WHERE user_id=$1 AND created >= $2", uid, day)
+    lost = max(0, r["bets"] - r["wins"] - items)
+    total = int(min(lost * CB_PCT, max(0, r["bets"]) * CB_CAP))
+    return max(0, total - r["got"])
+
+
+async def claim_cashback(uid) -> int:
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.fetchval("SELECT id FROM users WHERE id=$1 FOR UPDATE", uid)
+        cents = await cashback_avail(conn, uid)
+        if cents:
+            await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", cents, uid)
+            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'cashback',$2)", uid, cents)
+        return cents
 
 
 async def claim_ref(uid) -> int:
@@ -3898,6 +3927,8 @@ async def do_upgrade(uid, u, body, client, out):
     roll = int(fair_hex(seed, client, 0)[:13], 16) / 2 ** 52
     if roll < chance:
         await pool.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)", uid, *won)
+        if not own:     # ставили звёзды: выигранный подарок уменьшает проигрыш для кешбэка
+            await pool.execute("INSERT INTO cb_item(user_id, amount) VALUES($1,$2)", uid, won[2])
     source = (await nft_card(own)) if own else None
     source = f"{source['name']} {source['model']}".strip() if source else f"{fmt(value)} ⭐"
     await feed_add(uid, "⬆️", f"{source} → {name} ({chance * 100:.1f}%): "
@@ -3952,6 +3983,9 @@ async def arena_resolve():
         for b in gifts:
             await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,'__gift',$2,$3)",
                                bets[win]["uid"], b["gift"], b["bet"])
+            if b["uid"] != bets[win]["uid"]:
+                await conn.execute("INSERT INTO cb_item(user_id, amount) VALUES($1,$2)",
+                                   bets[win]["uid"], b["bet"])
     chance = bets[win]["bet"] / pot * 100
     await feed_add(bets[win]["uid"], "⚔️", f"забрал банк {fmt(prize)} ⭐ (шанс {chance:.1f}%)", True, 7)
 
@@ -4194,6 +4228,30 @@ async def webapp_social(request: web.Request):
     async with LOCKS[uid]:
         u = await get_user(uid)
         lang = u["lang"]
+        if act in ("profile", "ref_claim", "cb_claim", "incognito"):
+            if act == "ref_claim":
+                await claim_ref(uid)
+            elif act == "cb_claim":
+                await claim_cashback(uid)
+            elif act == "incognito":
+                await pool.execute("UPDATE users SET name_mode = CASE WHEN $1 THEN 'anon' "
+                                   "WHEN COALESCE(nick, '') <> '' THEN 'nick' ELSE 'tg' END WHERE id=$2",
+                                   bool(body.get("on")), uid)
+            row = await pool.fetchrow(
+                "SELECT balance, name_mode, ref_units, referrer, "
+                "(SELECT count(*) FROM users WHERE referrer=$1) AS n FROM users WHERE id=$1", uid)
+            inviter = None
+            if row["referrer"]:
+                inviter = await pool.fetchrow(
+                    "SELECT name_mode, nick, full_name FROM users WHERE id=$1", row["referrer"])
+            async with pool.acquire() as conn:
+                cb = await cashback_avail(conn, uid)
+            return web.json_response({
+                "cb": fmt(cb), "cb_can": cb > 0, "cb_pct": round(CB_PCT * 100, 1), "cb_cap": round(CB_CAP * 100, 1),
+                "link": await ref_link(uid), "n": row["n"], "avail": fmt(row["ref_units"] // RB_UNIT),
+                "can": row["ref_units"] >= RB_UNIT, "pct": round(REF_UNITS_PER_CENT * 100 / RB_UNIT, 2),
+                "anon": row["name_mode"] == "anon", "balance": fmt(row["balance"]),
+                "inviter": public_name(inviter, lang) if inviter else None})
         if act == "top":
             period = body.get("period")
             if period not in ("all", "today", "yday", "week", "month"):

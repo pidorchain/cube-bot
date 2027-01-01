@@ -153,9 +153,21 @@ nav .mid,nav .mid.on{flex:0 0 66px;height:66px;margin:-14px 4px -6px;border-radi
 <div class="card"><input id="ckamount" inputmode="decimal" placeholder="Сумма одной активации, ⭐"><input id="ckn" inputmode="numeric" placeholder="Количество активаций"><button class="main" id="ckmake">Создать чек</button></div>
 <div class="card"><input id="ckcode" placeholder="Ссылка или код чека"><button class="main" id="ckclaim">Активировать</button></div>
 <p id="ckmsg" aria-live="polite"></p><div id="cklist"></div></main>
+<main id="profile" hidden><h2>Профиль</h2>
+<div class="pcard pme"><span id="pava"></span><div><b id="pname">Игрок</b><span id="puser"></span><span id="pinv"></span></div><button class="pbtn" id="pdep">Пополнить</button></div>
+<div class="pduo"><section class="pref"><div class="ptop"><h3>Приглашай друзей</h3><p id="ppct"></p><div class="pst"><div><b id="pn">0</b><span>Друзья</span></div><div><b><span id="pav">0</span> ⭐</b><span>Доступно</span></div></div>
+<div class="bears" aria-hidden="true"><img src="assets/friends-left-D_OLAX7a.webp" alt=""><img src="assets/friends-right-CDHilAHU.webp" alt=""><img src="assets/friends-body-DNPXI4_x.webp" alt=""><i>♥</i></div></div>
+<div class="psnow"><div class="plink"><span id="plink">…</span><button id="pshare" aria-label="Поделиться"><svg viewBox="0 0 24 24" width="20" height="20" fill="#fff" aria-hidden="true"><path d="M13 4l9 8-9 8v-5c-5 0-8 1.500-11 5 1-7 4-10.500 11-11z"/></svg></button></div><button class="pbtn" id="pclaim" disabled>Забрать</button></div></section>
+<section class="pref pcb"><div class="ptop"><h3>Кешбэк</h3><strong id="cbpct">12%</strong><p>от проигрышей за день<br>до <span id="cbcap">1</span>% от ставок</p>
+<div class="mug" aria-hidden="true"><img src="assets/cashback-base-CTX3J5Yi.webp" alt=""><img src="assets/cashback-man-Dzoh5Sb1.webp" alt=""><svg class="cbx" viewBox="0 0 270 216" aria-hidden="true"><g stroke="#e8940c" stroke-width="4" fill="#ffd23f"><circle cx="34" cy="184" r="20"/><circle cx="66" cy="184" r="27"/><circle cx="52" cy="92" r="13"/></g><path fill="#f5a112" d="M66 167l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z"/><g fill="#fff3e2" stroke="#e3b98c" stroke-width="3"><rect x="214" y="182" width="30" height="24" rx="10"/><rect x="236" y="168" width="28" height="24" rx="10"/></g></svg></div></div>
+<div class="psnow"><div class="plink pday">За сегодня<b><span id="cbsum">0</span> ⭐</b></div><button class="pbtn" id="cbclaim" disabled>Получить</button></div></section></div>
+<button class="pcard prow" id="pchecks"><span>🎁</span>Чеки<i>›</i></button>
+<label class="pcard prow">Инкогнито<input type="checkbox" id="panon" role="switch"></label>
+<details class="pcard pfair"><summary class="prow">Честная игра<i>›</i></summary><p>Результат считается из секрета сервера и вашего случайного слова. После раунда нажмите на зелёный щит в игре, чтобы пересчитать его на своём устройстве.</p></details>
+<p id="pmsg" aria-live="polite"></p></main>
 <main id="hist" hidden><h2>История</h2><div class="card" id="list">Пока пусто</div></main>
 <main id="nft" hidden><h2>Инвентарь</h2><p id="nftmsg"></p><div id="nfts"></div></main>
-<nav><button onclick="tab(6);checks({act:'list'})"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14l-3-2-3 2-2-2-3 2-2-2-3 2zM8 9h8M8 13h5"/></svg><br>Чеки</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(5);loadTop()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 01-8 0zM8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v5M8 20h8"/></svg><br>Лидеры</button></nav>
+<nav><button onclick="tab(6);checks({act:'list'})"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14l-3-2-3 2-2-2-3 2-2-2-3 2zM8 9h8M8 13h5"/></svg><br>Чеки</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(5);loadTop()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 01-8 0zM8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v5M8 20h8"/></svg><br>Лидеры</button><button onclick="openProfile()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/></svg><br>Профиль</button></nav>
 <div id="wd" hidden><div><h2>Вывод</h2>
 <input id="sum_in" inputmode="decimal" placeholder="Сумма в звёздах">
 <input id="req" maxlength="200" placeholder="Реквизиты, например @username">
@@ -317,9 +329,9 @@ const balance=r=>{total=r.total;$('bal').textContent=r.balance;$('stake').textCo
   $('go').textContent='Играть за '+r.total+' ⭐';
   [...$('chips').children].forEach(b=>b.classList.toggle('on',b.dataset.v/100==r.stake))};
 function tab(n){
-  $('home').hidden=n!=0; $('games').hidden=n!=3; $('mini').hidden=n!=4; $('hist').hidden=n!=1; $('nft').hidden=n!=2; $('top').hidden=n!=5; $('checks').hidden=n!=6;
+  $('home').hidden=n!=0; $('games').hidden=n!=3; $('mini').hidden=n!=4; $('hist').hidden=n!=1; $('nft').hidden=n!=2; $('top').hidden=n!=5; $('checks').hidden=n!=6; $('profile').hidden=n!=7;
   if(n==2) loadNft();
-  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[2,-1,1,2,2,3,0][n]));
+  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[2,-1,1,2,2,3,0,4][n]));
 }
 // анимированный стикер вместо эмодзи; крутится, только пока виден на экране
 const stickerIO=new IntersectionObserver(list=>list.forEach(e=>{const a=lotties.get(e.target); if(a) e.isIntersecting&&!still?a.play():a.pause()}));
@@ -1099,3 +1111,72 @@ body.noanim .sky *,body.noanim .sky *::after{animation:none!important;transition
 #agifts i{font-style:normal}#agifts i.an{width:28px;height:28px}
 </style>
 
+
+<style>
+/* Профиль по референсу */
+body:has(#profile:not([hidden])){--top:#08123a;--mid:#142a7a}
+body:has(#profile:not([hidden])) header{background:none!important;border:0!important;box-shadow:none!important;padding:0!important}
+nav .navava{width:26px;height:26px;border-radius:50%;vertical-align:middle}
+#pchecks i.an{margin:0;width:30px;height:30px}#pchecks>span{font-style:normal}
+body:has(#profile:not([hidden])) :is(#animbtn,#wdopen,#feed){display:none}
+#profile h2{margin:14px 0;font-size:24px}
+#profile .pcard{display:flex;align-items:center;gap:14px;box-sizing:border-box;width:100%;margin:0 0 12px;padding:16px;border-radius:24px;background:#161e31;border:1px solid #ffffff12;color:#fff;text-align:left}
+#pava{flex:none;width:60px;height:60px;border-radius:50%;background:#1b84ff center/cover;display:grid;place-items:center;font-size:24px;font-weight:700}
+.pme div{flex:1;min-width:0;overflow-wrap:anywhere}.pme b{display:block;font-size:18px}.pme div span{display:block;color:#8c9abb;font-size:14px}
+#profile .pbtn{flex:none;border:0;border-radius:99px;background:#1b84ff;color:#fff;font-weight:700;font-size:15px;padding:14px 20px}
+.pref{overflow:hidden;border-radius:28px;margin:0 0 12px;background:linear-gradient(120deg,#2a78ff,#11339e)}
+.ptop{position:relative;padding:18px 16px 30px;min-height:150px;color:#fff}.ptop h3{margin:0;font:700 19px Unbounded,sans-serif}.ptop p{margin:8px 0 22px;font-size:13px;opacity:.85;max-width:58%}
+.pst{display:flex;gap:18px}.pst b{display:block;font-size:18px}.pst>div>span{font-size:13px;opacity:.85}
+.bears i{position:absolute;left:46%;top:-4%;font-style:normal;color:#ff4d6d;font-size:10px;animation:heart 2s ease-in-out infinite}
+@keyframes heart{50%{translate:0 -6px;scale:1.2}}
+body.noanim .bears i{animation:none}
+@media (prefers-reduced-motion:reduce){.bears i{animation:none}}
+.bears{z-index:2;position:absolute;right:4px;bottom:3px;width:46%;max-width:210px;aspect-ratio:380/253}
+.bears img{position:absolute}.bears img:nth-child(1){left:12%;top:0;width:38%}.bears img:nth-child(2){left:51%;top:5%;width:35.5%}.bears img:nth-child(3){left:0;top:0;width:100%}
+.psnow{position:relative;padding:8px 16px 16px;background:linear-gradient(#e6ecff,#c9d2fb)}
+.psnow::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:30px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 30' preserveAspectRatio='none'%3E%3Cpath fill='%23e6ecff' stroke='%23a9b8f0' stroke-width='2' d='M-2 32V20Q30 2 65 15Q105 -8 160 16Q200 2 240 14Q290 -10 340 14Q370 5 402 18V32'/%3E%3C/svg%3E") 0 0/100% 100%}
+.plink{position:relative;display:flex;align-items:center;gap:8px;padding:6px 6px 6px 18px;margin-bottom:10px;border-radius:99px;background:#ffffffd9}
+#plink{flex:1;min-width:0;white-space:nowrap;overflow:hidden;color:#6b779b;font-size:13px}
+#pshare{flex:none;width:38px;height:38px;padding:0;border:0;border-radius:50%;background:#1b84ff;display:grid;place-items:center}
+#profile .psnow .pbtn{position:relative;width:100%;padding:17px}
+#profile .prow{display:flex;align-items:center;gap:12px;font-size:15px;font-weight:700;cursor:pointer}
+.prow i{margin-left:auto;font-style:normal;color:#8c9abb;font-size:24px;line-height:1}
+#profile .pfair{display:block}.pfair summary{list-style:none}.pfair summary::-webkit-details-marker{display:none}.pfair[open] i{rotate:90deg}.pfair p{color:#8c9abb;font-size:13px;margin:10px 0 0}
+#panon{appearance:none;margin:0 0 0 auto;flex:none;width:58px;height:32px;padding:0!important;border-radius:99px!important;background:#0b0f1b radial-gradient(circle at 16px 16px,#fff 13px,#0000 14px)!important}
+#panon:checked{background:#1b84ff radial-gradient(circle at 42px 16px,#fff 13px,#0000 14px)!important}
+.pduo>.pref{display:flex;flex-direction:column}.pduo .ptop{flex:1}
+.pcb{background:radial-gradient(circle at 78% 35%,#9a6ad0,#0000 40%),linear-gradient(120deg,#8c4bff,#6a2fd8 55%,#4527a0)}
+.pcb strong{display:block;margin:8px 0 2px;font:700 38px/1.1 Unbounded,sans-serif}.pcb .ptop p{margin:0;max-width:62%}
+.mug{position:absolute;z-index:2;right:2px;bottom:-4px;width:44%;max-width:200px;aspect-ratio:540/432}
+.mug img{position:absolute}.mug img:first-child{left:0;top:0;width:100%}.mug img:nth-child(2){left:53%;top:17%;width:30.5%}
+.mug .cbx{position:absolute;left:18%;top:0;width:82%;height:100%;overflow:visible}
+.pday{justify-content:space-between;padding:13px 20px;color:#3d4766;font-size:14px}.pday b{color:#101a3a;font-size:17px}
+@media (min-width:700px){.pduo{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+body:has(#profile:not([hidden])){padding-left:max(14px,calc(50% - 390px))!important;padding-right:max(14px,calc(50% - 390px))!important}}
+</style>
+<script>
+{
+const u=window.Telegram?.WebApp?.initDataUnsafe?.user||{};
+const name=[u.first_name,u.last_name].filter(Boolean).join(' ')||'Игрок';
+$('pname').textContent=name; $('puser').textContent=u.username?'@'+u.username:'';
+if(u.photo_url) $('pava').style.backgroundImage='url('+JSON.stringify(u.photo_url)+')'; else $('pava').textContent=Array.from(name)[0];
+if(u.photo_url){const im=new Image(); im.className='navava'; im.alt=''; im.src=u.photo_url; document.querySelector('nav button:last-child svg').replaceWith(im)}
+sticker($('pchecks').firstElementChild,'e_gift');
+let link='';
+async function profile(data={act:'profile'}){
+  const r=await social(data); $('pmsg').textContent=r.error||'';
+  if(r.error){ if(data.act=='incognito') $('panon').checked=!data.on; return }
+  link=r.link; $('plink').textContent=link; $('pn').textContent=r.n; $('pav').textContent=r.avail; $('pclaim').disabled=!r.can;
+  $('ppct').textContent=r.pct+'% с каждой ставки друга';
+  $('cbpct').textContent=r.cb_pct+'%'; $('cbcap').textContent=r.cb_cap; $('cbsum').textContent=r.cb; $('cbclaim').disabled=!r.cb_can;
+  $('panon').checked=r.anon; $('bal').textContent=r.balance; $('pinv').textContent=r.inviter?'Тебя пригласил '+r.inviter:'';
+}
+window.openProfile=()=>{document.body.classList.toggle('noanim',still); tab(7); scrollTo(0,0); profile()};
+$('pdep').onclick=()=>$('plus').click();
+$('pclaim').onclick=()=>{$('pclaim').disabled=true; profile({act:'ref_claim'})};
+$('cbclaim').onclick=()=>{$('cbclaim').disabled=true; profile({act:'cb_claim'})};
+$('panon').onchange=()=>profile({act:'incognito',on:$('panon').checked});
+$('pchecks').onclick=()=>{tab(6); checks({act:'list'})};
+$('pshare').onclick=()=>{ if(link) window.Telegram.WebApp.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent('Играй в кубики со мной!')) };
+}
+</script>
