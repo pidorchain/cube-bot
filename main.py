@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import csv
 import html
 import hashlib
@@ -1357,6 +1358,30 @@ class MiniAppOnly(BaseMiddleware):
 
 
 # ---------- команды и кнопки ----------
+@dp.message(F.chat.type == "private", F.text.regexp(r"^/nftsend(\s|$)"))
+async def nft_send(m: Message):
+    """Пробная передача по ID вручную: /nftsend <owned_gift_id> <id игрока> [комиссия в звёздах]."""
+    if not is_admin(m.from_user.id):
+        return
+    args = m.text.split()[1:]
+    if len(args) not in (2, 3) or not all(a.isdigit() for a in args[1:]):
+        return await m.answer("Формат: /nftsend ID_подарка ID_игрока [звёзды]", parse_mode=None)
+    conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
+    if not conn_id:
+        return await m.answer("Бизнес-аккаунт не подключён", parse_mode=None)
+    extra = {"star_count": int(args[2])} if len(args) == 3 else {}
+    try:
+        async with AUTO_LOCK:
+            res = await raw_api("transferGift", business_connection_id=conn_id,
+                                owned_gift_id=args[0], new_owner_chat_id=int(args[1]), **extra)
+        text = f"Сервер ответил: {res}. Проверьте, дошёл ли подарок"
+    except RuntimeError as e:
+        text = f"Отказ: {e}"
+    except Exception as e:      # текст не выводим: в адресе запроса есть токен
+        text = f"Неясный исход: {type(e).__name__}. Проверьте подарки перед повтором"
+    await m.answer(text, parse_mode=None)
+
+
 @dp.message(F.chat.type == "private", F.text == "/nftdebug")
 async def nft_debug(m: Message):
     """Что сервер отвечает про подключённый аккаунт и его подарки."""
@@ -1380,8 +1405,15 @@ async def nft_debug(m: Message):
             res = await raw_api(method, **params)
             gifts = res.get("gifts", [])
             uniq = [g for g in gifts if g.get("type") != "regular"]
+            guess = ""
+            if params.get("limit") == 1 and res.get("next_offset"):
+                try:    # последнее число в указателе похоже на внутренний номер подарка
+                    cur = res["next_offset"]
+                    guess = "\nкандидат ID: " + base64.b64decode(cur + "=" * (-len(cur) % 4)).decode().split(":")[-1]
+                except ValueError:
+                    pass
             line = (f"total={res.get('total_count')}, получено={len(gifts)}, "
-                    f"типы={[g.get('type') for g in gifts][:10]}, next_offset={res.get('next_offset')!r}")
+                    f"типы={[g.get('type') for g in gifts][:10]}, next_offset={res.get('next_offset')!r}{guess}")
             if uniq:
                 line += "\n" + json.dumps(uniq[0], ensure_ascii=False)[:900]
             out.append(f"{label} ({method}): {line}")
