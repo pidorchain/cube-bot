@@ -132,7 +132,7 @@ nav .mid,nav .mid.on{flex:0 0 66px;height:66px;margin:-14px 4px -6px;border-radi
 <button id="animbtn"></button><button id="wdopen">Вывести</button>
 <span class="pill"><span class="usd">⭐</span><span id="bal">…</span> <button id="plus">+</button></span></header>
 <div id="feed" aria-label="Последние ставки" hidden></div>
-<main id="home" class="winter-home"><section id="winter-hero"><div class="winter-copy"><h1>Зимняя<br>Арена</h1><p>Игра против других игроков</p><button onclick="openGame('arena')">Играть</button></div><img class="winter-santa" src="assets/hero-santa-BNKzjz-J.webp"><img class="winter-scene" src="assets/hero-night-DIsi6_A5.webp"></section><div class="gtiles"><button class="gt t-rocket" onclick="openGame('rocket')"><b>Ракетка</b><img class="bg" src="assets/rocket-back-u0rZ5bb0.webp" alt=""><img class="ship" src="assets/rocket-ship-BTm9AHuk.webp" alt=""></button><button class="gt t-arena" onclick="openGame('arena')"><b>Арена</b><img class="bg" src="assets/arena-back-CXZ-opWX.webp" alt=""><img class="hare" src="assets/arena-hare-DW0t4hRx.webp" alt=""><img class="pot" src="assets/arena-pot-CfvI9Pr4.webp" alt=""><img class="snake" src="assets/arena-snake-jIv0KZZx.webp" alt=""></button><button class="gt t-up" onclick="openGame('upgrade')"><b>Апгрейд</b><img class="bg" src="assets/upgrade-back-DMdvVPrg.webp" alt=""><img class="genie" src="assets/upgrade-genie-CfZWPdXb.webp" alt=""><img class="heart" src="assets/upgrade-heart-BHvhyWnh.webp" alt=""></button><button class="gt t-mines" onclick="openGame('mines')"><b>Мины</b><img class="bg" src="assets/mines-back-CYbv0g4u.webp" alt=""><img class="cat" src="assets/mines-cat-CwL5WdBP.webp" alt=""></button><button class="gt t-slots" onclick="openGame('slots')"><b>Слоты</b><img class="bg" src="assets/slots-back-D4nWsKhP.webp" alt=""></button><button class="gt t-mini" onclick="tab(4)"><b>Мини-игры</b><img class="bear" src="assets/case-bears-hero-B0axkarQ.webp" alt=""></button></div></main>
+<main id="home" class="winter-home"><section id="winter-hero"><div class="winter-copy"><h1>Зимняя<br>Арена</h1><p>Игра против других игроков</p><button onclick="openGame('arena')">Играть</button></div><div class="scene"><img class="land" src="assets/hero-night-DIsi6_A5.webp" alt=""><img class="santa" src="assets/hero-santa-BNKzjz-J.webp" alt=""></div></section><div class="gtiles"><button class="gt t-rocket" onclick="openGame('rocket')"><b>Ракетка</b><img class="bg" src="assets/rocket-back-u0rZ5bb0.webp" alt=""><img class="fire" src="assets/rocket-fire-P11GZqmS.webp" alt=""><img class="ship" src="assets/rocket-ship-BTm9AHuk.webp" alt=""><span class="smoke"></span></button><button class="gt t-arena" onclick="openGame('arena')"><b>Арена</b><img class="bg" src="assets/arena-back-CXZ-opWX.webp" alt=""><img class="hare" src="assets/arena-hare-DW0t4hRx.webp" alt=""><img class="pot" src="assets/arena-pot-CfvI9Pr4.webp" alt=""><img class="snake" src="assets/arena-snake-jIv0KZZx.webp" alt=""></button><button class="gt t-up" onclick="openGame('upgrade')"><b>Апгрейд</b><img class="bg" src="assets/upgrade-back-DMdvVPrg.webp" alt=""><img class="genie" src="assets/upgrade-genie-CfZWPdXb.webp" alt=""><img class="heart" src="assets/upgrade-heart-BHvhyWnh.webp" alt=""></button><button class="gt t-mines" onclick="openGame('mines')"><b>Мины</b><img class="bg" src="assets/mines-back-CYbv0g4u.webp" alt=""><img class="cat" src="assets/mines-cat-CwL5WdBP.webp" alt=""></button><button class="gt t-slots" onclick="openGame('slots')"><b>Слоты</b><img class="bg" src="assets/slots-back-D4nWsKhP.webp" alt=""><img class="machine" src="assets/slot-machine-CAq8sB5Z.webp" alt=""></button><button class="gt t-mini" onclick="tab(4)"><b>Мини-игры</b><img class="bear" src="assets/case-bears-hero-B0axkarQ.webp" alt=""></button></div></main>
 <main id="mini" hidden><div class="title"><button class="link" onclick="tab(0)">‹ Назад</button><h2>Мини-игры</h2><span></span></div><div id="minigrid"><button class="gc " style="--a:#ffb02e;--b:#d96a0b" onclick="openGame('slots')"><b>Слоты</b><i aria-hidden="true" data-e="slots">🎰</i></button><button class="gc " style="--a:#ff5a6e;--b:#b81e46" onclick="openGame('dice')"><b>Кубик</b><i aria-hidden="true" data-e="dice">🎲</i></button><button class="gc " style="--a:#3fbf5f;--b:#17753a" onclick="openGame('soccer')"><b>Футбол</b><i aria-hidden="true" data-e="soccer">⚽</i></button><button class="gc " style="--a:#ff8a3d;--b:#c2450f" onclick="openGame('basket')"><b>Баскетбол</b><i aria-hidden="true" data-e="basket">🏀</i></button><button class="gc " style="--a:#e0489b;--b:#8f1d63" onclick="openGame('darts')"><b>Дартс</b><i aria-hidden="true" data-e="darts">🎯</i></button><button class="gc " style="--a:#2b7bff;--b:#163ba8" onclick="openGame('bowl')"><b>Боулинг</b><i aria-hidden="true" data-e="bowl">🎳</i></button></div></main>
 <main id="games" hidden>
 <div class="title"><button class="link" onclick="tab(EXTRA[game]?0:4)">‹ Назад</button><h2 id="title"></h2><span></span></div>
@@ -926,17 +926,29 @@ document.body.append(box);
 const btn=(text,fn)=>{const b=document.createElement('button'); b.textContent=text; b.style.cssText='display:block;width:100%;margin:10px 0;padding:15px'; b.onclick=fn; return b};
 function wall(text,list=[]){
   const h=document.createElement('h2'); h.textContent=text;
-  box.replaceChildren(h,...list.map(c=>btn(c.title,()=>tw?.openTelegramLink&&c.url.startsWith('https://t.me/')?tw.openTelegramLink(c.url):open(c.url))));
+  box.replaceChildren(h,...list.map(c=>{
+    const row=document.createElement('div'), name=document.createElement('span'), u=c.url.match(/^https:\/\/t\.me\/([A-Za-z]\w{3,31})\/?$/);
+    row.style.cssText='display:flex;align-items:center;gap:10px;margin:10px 0;padding:10px 10px 10px 16px;border-radius:20px;background:#151c30;text-align:left';
+    name.style.cssText='flex:1;min-width:0;overflow-wrap:anywhere;font-weight:700'; name.textContent=c.title;
+    if(u){const at=document.createElement('small'); at.style.cssText='display:block;font-weight:400;color:#8a93b0'; at.textContent='@'+u[1]; name.append(at)}
+    const go=btn('Подписаться',()=>tw?.openTelegramLink&&c.url.startsWith('https://t.me/')?tw.openTelegramLink(c.url):open(c.url));
+    go.style.cssText='flex:none;margin:0;padding:10px 16px;background:#1e88ff;border:0;font-size:14px;font-weight:700';
+    row.append(name,go); return row}));
   const again=btn('Проверить подписку',check); again.style.background='#1e88ff'; box.append(again); box.hidden=false;
 }
 const raw=window.fetch.bind(window);
-async function check(){
+async function check(quiet){
   try{const r=await(await raw('api/sub',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData})})).json();
     if(r.ok) box.hidden=true; else wall(r.error,r.sub)
-  }catch(e){wall('Нет связи')}
+  }catch(e){if(quiet!==true) wall('Нет связи')}   // фоновая проверка не мешает при плохой сети
 }
 window.fetch=async(...a)=>{const r=await raw(...a); if(r.status==403){const d=await r.clone().json().catch(()=>({})); if(d.sub) wall(d.error,d.sub)} return r};
 box.textContent='Проверяем подписку…'; check();
+// отписался, пока приложение открыто: проверяем при возврате в него и раз в 45 секунд
+const recheck=()=>{if(!document.hidden && box.hidden) check(true)};
+document.addEventListener('visibilitychange',recheck);
+tw?.onEvent?.('activated',recheck);
+setInterval(recheck,45000);
 });
 </script>
 <style>
@@ -962,19 +974,51 @@ body.s-slots #picks b{display:inline;color:#fff;background:#0b0f1b;border-radius
 <style>
 /* Плитки игр на главной по референсу */
 .gtiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
-.gtiles .gt{position:relative;overflow:hidden;aspect-ratio:1.19;padding:0;border:1px solid #fff2;border-radius:26px;container-type:inline-size}
-.gt b{position:absolute;z-index:2;left:8%;top:9cqw;font:700 10cqw/1 Unbounded,sans-serif;color:#fff}
+.gtiles .gt{position:relative;overflow:hidden;aspect-ratio:1.19;padding:0;border:1px solid #fff2;border-radius:24px;container-type:inline-size}
+.gt b{position:absolute;z-index:2;left:8%;top:7.7cqw;font:700 10cqw/1 Unbounded,sans-serif;color:#fff}
 .gt img{position:absolute;pointer-events:none}
 .gt .bg{left:0;bottom:0;width:100%}
-.gtiles .t-rocket{grid-row:span 2;aspect-ratio:auto;background:linear-gradient(150deg,#7b35e0,#351a8f)}
-.gtiles .t-arena{background:linear-gradient(150deg,#2a7cff,#1238b0)}
-.gtiles .t-up{background:linear-gradient(150deg,#1fd17f,#08784a)}
-.gtiles .t-mines{background:linear-gradient(150deg,#22c0e8,#0a62a8)}
+.gtiles .t-rocket{grid-row:span 2;aspect-ratio:auto;background:linear-gradient(150deg,#7b3cee,#250a66)}
+.gtiles .t-arena{background:linear-gradient(150deg,#2a7cff,#0c2c93)}
+.gtiles .t-up{background:linear-gradient(150deg,#1fd17f,#056342)}
+.gtiles .t-mines{background:linear-gradient(150deg,#22c0e8,#0a5593)}
 .gtiles .t-slots{background:linear-gradient(150deg,#ffae28,#e5640c)}
 .gtiles .t-mini{grid-column:span 2;aspect-ratio:3.2;background:linear-gradient(150deg,#ee436b,#a91d52)}
-.t-rocket .ship{width:90%;left:5%;bottom:18%}
-.t-arena .hare{width:28%;left:7%;bottom:23%}.t-arena .pot{width:33%;left:34%;bottom:21%}.t-arena .snake{width:27%;right:7%;bottom:23%}
-.t-up .genie{width:24%;left:25%;bottom:33%}.t-up .heart{width:36%;right:5%;bottom:38%}
-.t-mines .cat{width:43%;left:8%;bottom:17%}
+.t-rocket b{font-size:11.4cqw!important}
+.t-rocket .bg{width:155%;left:-29%;clip-path:polygon(0 83%,58% 83%,58% 50%,100% 50%,100% 100%,0 100%)}
+.t-rocket .ship{width:79%;left:11%;bottom:13.5%}.t-rocket .fire{width:23%;left:11%;bottom:14%}
+.t-rocket .smoke{position:absolute;left:0;bottom:0;width:48%;height:24%;pointer-events:none;background-repeat:no-repeat;background-image:radial-gradient(circle at 14% 60%,#eef2ff 0 8cqw,#0000 8.5cqw),radial-gradient(circle at 34% 47%,#fff 0 6cqw,#0000 6.5cqw),radial-gradient(circle at 40% 76%,#e8edff 0 9cqw,#0000 9.5cqw),radial-gradient(circle at 12% 88%,#dfe6ff 0 9cqw,#0000 9.5cqw),radial-gradient(circle at 68% 90%,#dfe6ff 0 6cqw,#0000 6.5cqw)}
+.t-arena .bg{width:108%;left:-4%}.t-arena .hare{width:28%;left:7%;bottom:27%}.t-arena .pot{width:35%;left:33%;bottom:25%}.t-arena .snake{width:27%;right:7%;bottom:27%}
+.t-up .genie{width:26%;left:18%;bottom:29%}.t-up .heart{width:36%;right:3%;bottom:38%}
+.t-up::after{content:"✦";position:absolute;left:58%;top:18cqw;font-size:8cqw;line-height:1;color:#ffe45c}
+.t-mines .cat{width:48.5%;left:10%;bottom:20%}
+.t-mines::after{content:"";position:absolute;left:91%;top:63cqw;width:9cqw;height:9cqw;margin:-4.5cqw;border-radius:50%;background:radial-gradient(circle,#fff 0 18%,#ffd21f 34%,#ff9d0080 52%,#0000 70%)}
+.t-slots .machine{width:63.3%;left:21.3%;top:15.1cqw;clip-path:inset(30% 0 30% 0)}
 .t-mini b{top:12cqw;left:5%;font-size:5.5cqw}.t-mini .bear{height:100%;right:5%;bottom:0}
+</style>
+<style>
+/* Главная: Дед Мороз в коробке на снегу, снег на всю ширину экрана */
+body:has(#home:not([hidden])){--top:#081236;--mid:#142a75;max-width:none;padding-left:max(14px,7vw)!important;padding-right:max(14px,7vw)!important;overflow-x:hidden}
+#home.winter-home{position:relative;padding-top:0;max-width:none;width:auto}
+body:has(#home:not([hidden])) header{max-width:none;width:auto}
+#home #winter-hero{--w:100vw;--x:0px;width:100vw;height:calc(var(--w)*.667 + 170px);margin:0 0 0 calc(50% - 50vw);overflow:hidden;border-radius:0;background:none;-webkit-mask-image:linear-gradient(#000 88%,#0000);mask-image:linear-gradient(#000 88%,#0000)}
+#winter-hero .scene{position:absolute;bottom:0;left:var(--x);width:var(--w);aspect-ratio:3/2}
+/* снег за краями картинки: растянутый крайний столбец самой картинки, поэтому стыка не видно */
+#winter-hero .scene::before,#winter-hero .scene::after{content:"";position:absolute;top:0;bottom:0;width:100vw;background:url(assets/hero-night-DIsi6_A5.webp) no-repeat;background-size:153600% 100%}
+#winter-hero .scene::before{right:calc(100% - 1px);background-position:0 0}
+#winter-hero .scene::after{left:calc(100% - 1px);background-position:100% 0}
+#winter-hero .scene img{position:absolute;display:block}
+#winter-hero .scene .land{inset:0;width:100%;height:100%}
+#winter-hero .scene .santa{left:63.3%;top:28.5%;width:19.1%}
+#winter-hero .winter-copy{width:auto;padding:18px max(14px,7vw);z-index:2}
+#winter-hero .winter-copy h1{font-size:clamp(32px,5.2vw,64px);line-height:1.05}
+@media(min-width:600px) and (orientation:portrait){
+#home #winter-hero{--w:83vw;--x:17vw;height:max(360px,calc(var(--w)*.667 + 40px))}
+}
+@media(orientation:landscape){
+#winter-hero .winter-copy h1{font-size:clamp(28px,3.4vw,56px)}
+#home.winter-home{min-height:calc(100vh - 80px)}
+#home #winter-hero{position:absolute;top:0;left:0;margin-left:calc(50% - 50vw);height:calc(100vh - 80px);--w:min(77vw,calc((100vh - 80px)*1.5));--x:calc(35vw - var(--w)*.667)}
+#home .gtiles{position:relative;z-index:1;width:34vw;margin:0 0 0 auto;gap:1.2vw}
+}
 </style>
