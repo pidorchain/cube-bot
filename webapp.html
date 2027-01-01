@@ -169,7 +169,9 @@ nav .mid,nav .mid.on{flex:0 0 66px;height:66px;margin:-14px 4px -6px;border-radi
 <script>
 const tg=window.Telegram.WebApp;tg.ready();tg.expand();
 // форк кладёт данные в ?tgWebAppData, обычный Telegram в #: берём что есть
-const initData=tg.initData||new URLSearchParams(location.search).get('tgWebAppData')||'';
+const fromUrl=p=>new URLSearchParams(p.slice(1)).get('tgWebAppData');
+const initData=tg.initData||fromUrl(location.search)||fromUrl(location.hash)||window.Telegram.WebView?.initParams?.tgWebAppData||'';
+window.appInitData=initData;
 const $=id=>document.getElementById(id), S=['➖','🍇','🍋','7️⃣'], N=['bar','grape','lemon','seven'];
 let game='dice', busy=false, files={};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -917,7 +919,7 @@ nav button{color:#8c9abb}nav .mid svg{fill-opacity:1;stroke-width:1.4}
 <script>
 // Стена подписки: сервер решает, здесь только показываем
 addEventListener('DOMContentLoaded',()=>{
-const tw=window.Telegram?.WebApp, initData=tw?.initData||'';
+const tw=window.Telegram?.WebApp, initData=window.appInitData||tw?.initData||'';
 const box=document.createElement('div'); box.id='subwall';
 box.style.cssText='position:fixed;inset:0;z-index:99;overflow:auto;background:#0b0f1b;padding:64px 20px;text-align:center';
 document.body.append(box);
