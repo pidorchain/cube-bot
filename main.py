@@ -1590,11 +1590,18 @@ async def webapp_withdraw(request: web.Request):
 
 @dp.message(Command("withdrawals"), F.chat.type == "private")
 async def wd_list(m: Message):
-    if not STARS_ON or not is_admin(m.from_user.id):
+    if not is_admin(m.from_user.id):
+        return
+    items = await pool.fetch("SELECT * FROM item_wd WHERE status='pending' ORDER BY id LIMIT 20")
+    for r in items:
+        await m.answer(wdi_card(r), reply_markup=wdi_kb(r["id"]))
+    if not STARS_ON:
+        if not items:
+            await m.answer("Заявок нет")
         return
     rows = await pool.fetch(
         "SELECT * FROM withdrawals WHERE status='pending' ORDER BY id LIMIT 20")
-    if not rows:
+    if not rows and not items:
         return await m.answer("Заявок нет")
     for r in rows:
         await m.answer(wd_card(r), reply_markup=wd_kb(r["id"]))
@@ -3540,6 +3547,10 @@ CREATE TABLE IF NOT EXISTS mines(uid BIGINT PRIMARY KEY, bet BIGINT NOT NULL, cn
     seed TEXT NOT NULL, client TEXT NOT NULL, opened INT[] NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS rocket(uid BIGINT PRIMARY KEY, bet BIGINT NOT NULL, seed TEXT NOT NULL,
     client TEXT NOT NULL, t0 DOUBLE PRECISION NOT NULL);
+CREATE TABLE IF NOT EXISTS rocket_round(id SERIAL PRIMARY KEY, seed TEXT NOT NULL, t0 DOUBLE PRECISION NOT NULL,
+    ended DOUBLE PRECISION);
+CREATE TABLE IF NOT EXISTS rocket_bet(id SERIAL PRIMARY KEY, round INT NOT NULL, uid BIGINT NOT NULL,
+    bet BIGINT NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL, x DOUBLE PRECISION, win BIGINT, UNIQUE(round, uid));
 CREATE TABLE IF NOT EXISTS inv(id SERIAL PRIMARY KEY, uid BIGINT NOT NULL, gift TEXT NOT NULL, model TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS arena(uid BIGINT PRIMARY KEY, bet BIGINT NOT NULL, seed TEXT NOT NULL,
     client TEXT NOT NULL, res TEXT);
@@ -3664,6 +3675,61 @@ async def do_gift(uid, act, body):
         await add_balance(uid, cents, "gift")
 
 
+def wdi_card(r):
+    what = f"Подарок {GIFTS.get(r['model'], {}).get('emoji', '🎁')} (id {r['model']})" if r["gift"] == "__gift" else f"{r['gift']} {r['model']}"
+    return (f"🎁 Вывод предмета #{r['id']}\n"
+            f"Игрок: <a href=\"tg://user?id={r['uid']}\">{r['uid']}</a>\n"
+            f"Предмет: {html.escape(what)}")
+
+
+def wdi_kb(wid):
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        ib("✅ Передал", f"wdi:paid:{wid}"), ib("❌ Отклонить", f"wdi:rejected:{wid}")]])
+
+
+async def do_item_wd(uid, body, out):
+    item = body.get("item")
+    if type(item) is not int or not 0 < item < 2 ** 31:
+        return "Неверный запрос"
+    # предмет уходит из инвентаря и заявка создаётся в одной транзакции
+    async with pool.acquire() as conn, conn.transaction():
+        own = await conn.fetchrow("DELETE FROM inv WHERE id=$1 AND uid=$2 RETURNING *", item, uid)
+        if not own:
+            return "Предмет не найден"
+        r = await conn.fetchrow(
+            "INSERT INTO item_wd(uid,gift,model,price) VALUES($1,$2,$3,$4) RETURNING *",
+            uid, own["gift"], own["model"], own["price"])
+    try:
+        await bot.send_message(ADMIN_ID, wdi_card(r), reply_markup=wdi_kb(r["id"]))
+    except Exception:
+        logging.exception("не удалось уведомить админа, вывод предмета #%s", r["id"])
+    out["note"] = f"Заявка #{r['id']} на вывод отправлена"
+
+
+@dp.callback_query(F.data.startswith("wdi:"))
+async def wdi_decide(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer()
+    _, status, wid = c.data.split(":")
+    if status not in ("paid", "rejected"):
+        return await c.answer()
+    async with pool.acquire() as conn, conn.transaction():
+        r = await conn.fetchrow(
+            "UPDATE item_wd SET status=$1 WHERE id=$2 AND status='pending' RETURNING *", status, int(wid))
+        if r and status == "rejected":
+            await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)",
+                               r["uid"], r["gift"], r["model"], r["price"])
+    if not r:
+        return await c.answer("Заявка уже обработана", show_alert=True)
+    await c.answer("Готово")
+    await c.message.edit_reply_markup(reply_markup=None)
+    try:
+        await bot.send_message(r["uid"], f"✅ Предмет по заявке #{r['id']} передан" if status == "paid"
+                               else f"❌ Заявка #{r['id']} отклонена, предмет вернулся в инвентарь")
+    except Exception:
+        logging.exception("не удалось уведомить игрока, вывод предмета #%s", r["id"])
+
+
 async def nft_card(r) -> dict:
     if r["gift"] == "__gift":
         return gift_card(r["model"], r["price"], r["id"])
@@ -3783,6 +3849,105 @@ async def do_arena(uid, u, act, body, client, out):
                 out["result"] = dict(json.loads(old["res"]), players=arena_players(await arena_bets(seen), uid))
 
 
+# ---------- общая ракета: один раунд на всех ----------
+ROCKET_LOCK = asyncio.Lock()
+ROCKET_WAIT = 20    # секунд на ставки
+ROCKET_PAUSE = 4    # секунд показываем взрыв
+
+
+async def rocket_current():
+    return await pool.fetchrow("SELECT * FROM rocket_round ORDER BY id DESC LIMIT 1")
+
+
+async def rocket_bets(rid):
+    return await pool.fetch("SELECT * FROM rocket_bet WHERE round=$1 ORDER BY id", rid)
+
+
+def rocket_point(seed, words):
+    h = int(fair_hex(seed, words, 0)[:13], 16) / 2 ** 52
+    return max(1.0, math.floor(RTP / (1 - h) * 100) / 100)
+
+
+def rocket_x(t):
+    return math.floor(math.exp(ROCKET_K * min(t, 60)) * 100) / 100
+
+
+async def rocket_pay(b, x):
+    """Выплата одной ставки; повторно не платит."""
+    prize = min(int(b["bet"] * x), b["bet"] + MAX_WIN_C)
+    async with pool.acquire() as conn, conn.transaction():
+        if await conn.fetchval("UPDATE rocket_bet SET x=$1, win=$2 WHERE id=$3 AND x IS NULL RETURNING 1",
+                               x, prize, b["id"]):
+            await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", prize, b["uid"])
+            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'win',$2)", b["uid"], prize)
+
+
+async def rocket_resolve():
+    """Вызывать под ROCKET_LOCK. Заканчивает раунд, когда ракета взорвалась или дошла до потолка."""
+    r = await rocket_current()
+    if not r or r["ended"] or time.time() < r["t0"]:
+        return
+    bets = await rocket_bets(r["id"])
+    crash = rocket_point(r["seed"], "|".join(b["word"] for b in bets))
+    if rocket_x(time.time() - r["t0"]) < min(crash, MAX_MULT):
+        return
+    if crash > MAX_MULT:                  # долетела до потолка: платим всем, кто ещё летит
+        for b in bets:
+            if b["x"] is None:
+                await rocket_pay(b, MAX_MULT)
+    await pool.execute("UPDATE rocket_round SET ended=$1 WHERE id=$2", time.time(), r["id"])
+
+
+async def rocket_loop():
+    # незаконченные личные полёты из старой версии: возвращаем ставки
+    for row in await pool.fetch("DELETE FROM rocket RETURNING uid, bet"):
+        await add_balance(row["uid"], row["bet"], "refund")
+    while True:
+        try:
+            async with ROCKET_LOCK:
+                await rocket_resolve()
+        except Exception as e:
+            logging.warning("ракета: %r", e)
+        await asyncio.sleep(1)
+
+
+async def do_rocket(uid, u, act, body, client, out):
+    async with ROCKET_LOCK:
+        await rocket_resolve()
+        r = await rocket_current()
+        if not r or (r["ended"] and time.time() - r["ended"] >= ROCKET_PAUSE):
+            await pool.execute("INSERT INTO rocket_round(seed,t0) VALUES($1,$2)",
+                               secrets.token_hex(32), time.time() + ROCKET_WAIT)
+            r = await rocket_current()
+        bets = await rocket_bets(r["id"])
+        me = next((b for b in bets if b["uid"] == uid), None)
+        t = time.time() - r["t0"]
+        if act == "rstart" and not me:
+            if r["ended"] or t >= 0:
+                return "Ставки закрыты, дождитесь следующего раунда"
+            if not await try_take(uid, u["bet"]):
+                return "Не хватает баланса"
+            name = json.loads(dict(parse_qsl(body["initData"]))["user"]).get("first_name") or "Игрок"
+            await pool.execute("INSERT INTO rocket_bet(round,uid,bet,name,word) VALUES($1,$2,$3,$4,$5)",
+                               r["id"], uid, u["bet"], name[:20], client)
+        elif act == "rcash" and me and me["x"] is None and not r["ended"] and t >= 0:
+            x = rocket_x(t)
+            if x < rocket_point(r["seed"], "|".join(b["word"] for b in bets)):
+                await rocket_pay(me, min(x, MAX_MULT))
+        await rocket_resolve()
+        r, bets = await rocket_current(), await rocket_bets(r["id"])
+        t = time.time() - r["t0"]
+        out["r"] = data = {
+            "id": r["id"], "hash": sha(r["seed"]), "k": ROCKET_K, "t": t, "max": MAX_MULT,
+            "phase": "end" if r["ended"] else "fly" if t >= 0 else "bet",
+            "players": [{"name": b["name"], "bet": fmt(b["bet"]), "x": b["x"],
+                         "win": fmt(b["win"]) if b["win"] else None, "you": b["uid"] == uid} for b in bets]}
+        if r["ended"]:      # секрет и точку взрыва отдаём только после конца раунда
+            words = "|".join(b["word"] for b in bets)
+            data["crash"] = rocket_point(r["seed"], words)
+            data["fair"] = {"kind": "rocket", "seed": r["seed"], "hash": sha(r["seed"]), "client": words}
+
+
 async def webapp_extra(request: web.Request):
     try:
         body = await request.json()
@@ -3816,9 +3981,12 @@ async def webapp_extra(request: web.Request):
         if act.startswith("a_"):
             if err := await do_arena(uid, u, act, body, client, out):
                 return web.json_response({"error": err})
-        elif act in ("inv", "upgrade", "gift_buy", "gift_sell"):
+        elif act in ("inv", "upgrade", "gift_buy", "gift_sell", "item_wd"):
             if act.startswith("gift_"):
                 if err := await do_gift(uid, act, body):
+                    return web.json_response({"error": err})
+            if act == "item_wd":
+                if err := await do_item_wd(uid, body, out):
                     return web.json_response({"error": err})
             if act == "upgrade" and not TON_STARS:
                 return web.json_response({"error": "Админ не задал курс TON_STARS"})
@@ -3857,31 +4025,8 @@ async def webapp_extra(request: web.Request):
         elif act == "cash" and g and g["opened"]:
             await finish(mine_mult(g["cnt"], len(g["opened"])))
         elif act in ("rstart", "rstate", "rcash"):
-            f = await pool.fetchrow("SELECT * FROM rocket WHERE uid=$1", uid)
-            if act == "rstart" and not f:
-                if not await try_take(uid, bet):
-                    return web.json_response({"error": "Не хватает баланса"})
-                await pool.execute("INSERT INTO rocket(uid,bet,seed,client,t0) VALUES($1,$2,$3,$4,$5)",
-                                   uid, bet, await fair_take(uid), client, time.time())
-                f = await pool.fetchrow("SELECT * FROM rocket WHERE uid=$1", uid)
-            if f:   # всё решает время на сервере, а не в телефоне
-                r = int(fair_hex(f["seed"], f["client"], 0)[:13], 16) / 2 ** 52
-                crash = max(1.0, math.floor(RTP / (1 - r) * 100) / 100)
-                t = time.time() - f["t0"]
-                x = math.floor(math.exp(ROCKET_K * min(t, 60)) * 100) / 100
-                limit = crash > MAX_MULT and x >= MAX_MULT   # долетела до потолка: платим сама
-                if x >= crash or limit or act == "rcash":
-                    cash = min(x, MAX_MULT) if limit or x < crash else 0
-                    await pool.execute("DELETE FROM rocket WHERE uid=$1", uid)
-                    prize = min(int(f["bet"] * cash), f["bet"] + MAX_WIN_C)
-                    if prize:
-                        await add_balance(uid, prize, "win")
-                    out.update(over=True, win=fmt(prize) if prize else None, bet=fmt(f["bet"]),
-                               x=cash, crash=crash,
-                               fair={"kind": "rocket", "seed": f["seed"], "hash": sha(f["seed"]),
-                                     "client": f["client"]})
-                else:       # точку взрыва во время полёта не отдаём
-                    out["flight"] = {"t": t, "k": ROCKET_K}
+            if err := await do_rocket(uid, u, act, body, client, out):
+                return web.json_response({"error": err})
         if g:
             k = len(g["opened"])
             out["game"] = {"opened": list(g["opened"]), "x": mine_mult(g["cnt"], k),
@@ -3889,6 +4034,8 @@ async def webapp_extra(request: web.Request):
         u = await get_user(uid)
         out.update(balance=fmt(u["balance"]), stake=fmt(u["bet"]), total=fmt(u["bet"]),
                    hash=sha(await fair_seed(uid)))
+        if "r" in out:
+            out["hash"] = out["r"]["hash"]
     return web.json_response(out)
 
 
@@ -3930,7 +4077,9 @@ async def webapp_play(request: web.Request):
     async with LOCKS[uid]:
         u = await get_user(uid)
         new = body.get("stake")
-        if type(new) is int and MIN_BET_C <= new <= MAX_BET_C:
+        if type(new) is int and not MIN_BET_C <= new <= MAX_BET_C:
+            return web.json_response({"error": f"Ставка от {fmt(MIN_BET_C)} до {fmt(MAX_BET_C)} ⭐"})
+        if type(new) is int:
             await pool.execute("UPDATE users SET bet=$1 WHERE id=$2", new, uid)
             u = await get_user(uid)
         total, out = u["bet"] * n, {}
@@ -4077,7 +4226,12 @@ async def on_startup(app: web.Application):
     await pool.execute(NFT_SQL)
     await pool.execute(FAIR_SQL)
     await pool.execute("ALTER TABLE inv ADD COLUMN IF NOT EXISTS price BIGINT")
+    await pool.execute(
+        "CREATE TABLE IF NOT EXISTS item_wd(id SERIAL PRIMARY KEY, uid BIGINT NOT NULL, gift TEXT NOT NULL, "
+        "model TEXT NOT NULL, price BIGINT, status TEXT NOT NULL DEFAULT 'pending', "
+        "created TIMESTAMPTZ NOT NULL DEFAULT now())")
     app["arena_task"] = asyncio.create_task(arena_loop())
+    app["rocket_task"] = asyncio.create_task(rocket_loop())
     app["gifts_task"] = asyncio.create_task(fetch_gifts())
     await migrate_to_stars()
     http = aiohttp.ClientSession()
