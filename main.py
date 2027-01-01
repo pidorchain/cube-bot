@@ -4606,6 +4606,7 @@ def main():
     app.router.add_post("/api/topup", webapp_topup)
     ANIM_DIR.mkdir(exist_ok=True)
     app.router.add_static("/anim/", ANIM_DIR)
+    app.router.add_static("/assets/", Path(__file__).with_name("assets"))
     app.router.add_get("/checkimg/{cents}_{n}.jpg", check_image_handler)
     SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=SECRET).register(
         app, path=WEBHOOK_PATH)

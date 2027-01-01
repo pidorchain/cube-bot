@@ -65,12 +65,62 @@ nav .mid{background:#1e88ff;color:#fff;margin-top:-18px;border-radius:24px}nav .
 #feed{display:flex;gap:6px;overflow-x:auto;margin:10px 0 2px;scrollbar-width:none;text-align:left}
 #feed p{flex:none;max-width:230px;margin:0;padding:6px 10px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:12px}
 #feed b,#feed span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Winter reference home screen */
+body{max-width:430px;padding:8px 14px calc(110px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,#07112f 0%,#142e78 52%,#07112c 100%);text-align:left}body::before{background:#07112f}header{position:relative;z-index:1;background:#0b1538cc;border:1px solid #ffffff18;border-radius:28px;padding:7px;gap:7px}header>button{font-size:12px;padding:8px}#feed{margin-top:10px}#home.winter-home{padding-top:10px}#winter-hero{height:440px;position:relative;overflow:hidden;border-radius:24px;margin:0 -14px 14px;background:linear-gradient(180deg,#081438 0%,#193b91 70%,#dceaff 100%)}#winter-hero .winter-scene{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.72}#winter-hero .winter-santa{position:absolute;right:0;bottom:15px;width:62%;max-height:68%;object-fit:contain;z-index:1}.winter-copy{position:relative;z-index:2;padding:34px 18px;width:58%;text-shadow:0 2px 8px #081438}.winter-copy h1{font-size:34px;line-height:1.02;margin:0 0 12px;font-weight:850}.winter-copy p{font-size:14px;font-weight:650}.winter-copy button{background:#1689f9;border:0;padding:12px 22px;font-weight:750}.winter-cases{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.winter-card{height:170px;position:relative;overflow:hidden;text-align:left;border:0;border-radius:22px;padding:14px;color:#fff;background:linear-gradient(135deg,#ed456c,#a41d50)}.winter-card.friends{background:linear-gradient(135deg,#237ff5,#1642b0)}.winter-card b,.winter-card small{position:relative;z-index:2;display:block}.winter-card b{font-size:19px}.winter-card small{font-size:11px;margin-top:6px}.winter-card img{position:absolute;right:0;bottom:0;width:95%;height:75%;object-fit:contain;object-position:right bottom}.winter-slot{width:100%;height:142px;border:0;border-radius:22px;background:linear-gradient(110deg,#7937ed,#3823bb);display:flex;align-items:center;justify-content:space-between;text-align:left;padding:15px;color:white;margin-bottom:12px;overflow:hidden}.winter-slot b{font-size:27px;line-height:.95;display:block}.winter-slot small{display:block;font-size:12px;margin-top:8px}.winter-slot img{height:120px;max-width:48%;object-fit:contain}.winter-games{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px}.winter-games button{height:200px;border:0;border-radius:22px;background:linear-gradient(150deg,#7735d9,#35177e);text-align:left;padding:12px;position:relative;overflow:hidden}.winter-games button:nth-child(2){background:linear-gradient(150deg,#2585f6,#143d9e)}.winter-games button:nth-child(3){background:linear-gradient(150deg,#19bf83,#087448)}.winter-games b{display:block;font-size:22px;position:relative;z-index:1}.winter-games img{position:absolute;bottom:0;left:2%;width:96%;height:65%;object-fit:contain;object-position:center bottom}nav{background:#101a37eF;border-color:#ffffff20;backdrop-filter:blur(14px)}nav button.on{background:#1689f9;color:#fff}#home .gc{display:none}
+/* Слоты по референсу */
+body.s-slots:has(#games:not([hidden])){background:linear-gradient(180deg,#5a0d18 0,#a8232b 240px,#0b0f1e 460px)}body.s-slots:has(#games:not([hidden]))::before{background:#5a0d18}
+body.s-slots:has(#games:not([hidden])) #stage{width:100%;max-width:340px;height:auto;aspect-ratio:1;border:0;border-radius:0;background:none;overflow:visible;z-index:0}
+body.s-slots:has(#games:not([hidden])) #stage::before{content:"";position:absolute;left:-14px;right:-14px;bottom:-10px;height:38%;background:url(assets/forest-Cl3lFUOL.webp) center bottom/cover;z-index:-1}
+body.s-slots:has(#games:not([hidden])) #tabs{display:none}body.s-slots:has(#games:not([hidden])) #go{background:#1e88ff;color:#fff}
+body.s-slots:has(#games:not([hidden])) .card:has(>#picks)::before{content:"Что можно выбить?";display:block;font-weight:800;font-size:18px;margin-bottom:8px}
+.slotm{background:url(assets/slot-machine-CAq8sB5Z.webp) center/contain no-repeat}
+.slotm .win3{position:absolute;left:14.6%;top:32%;width:61.8%;height:39%;display:flex;gap:3.4%}
+.slotm .r{flex:1;overflow:hidden;background:linear-gradient(#b9b49a,#fffdea 30% 70%,#b9b49a);container-type:size}
+.slotm .r>div{height:100cqh}
+.slotm .r>div>div{height:100cqh;display:flex;align-items:center;justify-content:center;font:900 min(44cqh,62cqw) sans-serif;color:#d60f1c}
+/* Мины по референсу */
+body.s-mines:has(#games:not([hidden])){background:linear-gradient(180deg,#06243f 0,#0a5a8f 240px,#0b0f1e 520px)}body.s-mines:has(#games:not([hidden]))::before{background:#06243f}
+body.s-mines:has(#games:not([hidden])) #stage{width:100%;max-width:380px;height:auto;aspect-ratio:1;border:0;border-radius:24px;background:#131c30}
+body.s-mines:has(#games:not([hidden])) #stage>.mg{gap:4px;padding:10px;grid-template-rows:repeat(5,1fr)}
+body.s-mines:has(#games:not([hidden])) .mg button{border:0;min-width:0;min-height:0;background:url(assets/ice-tile-GT7I1K_5.webp) center/contain no-repeat;display:flex;align-items:center;justify-content:center}
+body.s-mines:has(#games:not([hidden])) .mg button:not(:empty){background-image:url(assets/ice-open-DR2l12G7.webp)}
+body.s-mines:has(#games:not([hidden])) .mg img{width:68%;height:68%;object-fit:contain}
+body.s-mines:has(#games:not([hidden])) #tabs{display:none}body.s-mines:has(#games:not([hidden])) #go{background:#1e88ff;color:#fff}
+/* Апгрейд по референсу */
+body.s-upgrade:has(#games:not([hidden])){background:linear-gradient(180deg,#062a26 0,#0b5c48 240px,#0b0f1e 520px)}body.s-upgrade:has(#games:not([hidden]))::before{background:#062a26}
+body.s-upgrade:has(#games:not([hidden])) #stage{width:300px;height:300px;border:0;background:none;overflow:visible;z-index:0}
+body.s-upgrade:has(#games:not([hidden])) #stage::before{content:"";position:absolute;left:-30px;right:-30px;bottom:-34px;height:40%;background:url(assets/forest-Cl3lFUOL.webp) center bottom/contain no-repeat;z-index:-1}
+body.s-upgrade:has(#games:not([hidden])) #stage::after{content:"";position:absolute;inset:0;background:url(assets/wreath-ring-BPIXvQBl.webp) center/contain no-repeat;pointer-events:none}
+body.s-upgrade:has(#games:not([hidden])) #ring{inset:22px}body.s-upgrade:has(#games:not([hidden])) #hub{inset:38px}body.s-upgrade:has(#games:not([hidden])) #ndl{z-index:1}body.s-upgrade:has(#games:not([hidden])) #ndl::after{left:calc(50% - 7px)}
+body.s-upgrade:has(#games:not([hidden])) #tabs{display:none}body.s-upgrade:has(#games:not([hidden])) #go{background:#1e88ff;color:#fff}
+.noduck{grid-column:1/-1;text-align:center;font-weight:700}.noduck img{display:block;width:90px;margin:8px auto}
+/* Арена по референсу */
+body.s-arena:has(#games:not([hidden])){background:linear-gradient(180deg,#0b1a52 0,#1c46a8 240px,#0b0f1e 520px)}body.s-arena:has(#games:not([hidden]))::before{background:#0b1a52}
+body.s-arena:has(#games:not([hidden])) #stage{width:100%;max-width:380px;height:auto;aspect-ratio:1/1.08;border:0;border-radius:24px;background:#151d31}
+body.s-arena:has(#games:not([hidden])) #stage::before{content:attr(data-total);position:absolute;right:16px;top:20px;font-weight:700;z-index:1}
+body.s-arena:has(#games:not([hidden])) #stage::after{content:"";position:absolute;left:0;right:0;top:0;height:22px;background:url(assets/snowcap-jKpMKM7D.webp) top center/100% auto no-repeat;pointer-events:none}
+body.s-arena:has(#games:not([hidden])) #stage>div{inset:50px 10px 10px;border-radius:16px;overflow:hidden}
+body.s-arena:has(#games:not([hidden])) #zones>div{display:flex;align-items:center;justify-content:center;min-width:0;overflow:hidden}
+body.s-arena:has(#games:not([hidden])) #zones b{padding:10px 14px;border-radius:12px;background:#0006;font-size:20px}
+body.s-arena:has(#games:not([hidden])) #tabs{display:none}body.s-arena:has(#games:not([hidden])) #go{background:#1e88ff;color:#fff}
+/* Ракетка по референсу */
+body.s-rocket:has(#games:not([hidden])){background:linear-gradient(180deg,#1c0f52 0,#4a25a8 240px,#0b0f1e 520px)}body.s-rocket:has(#games:not([hidden]))::before{background:#1c0f52}
+body.s-rocket:has(#games:not([hidden])) #stage{width:100%;max-width:380px;height:300px;border:0;border-radius:24px;background:url(assets/rocket-back-u0rZ5bb0.webp) center bottom/100% auto no-repeat,url(assets/cloud-1-CPbBL6cv.webp) 92% 22%/90px no-repeat,url(assets/cloud-2-CqDB0wHQ.webp) 6% 48%/70px no-repeat,linear-gradient(180deg,#3a1f9e,#8a5be0)}
+body.s-rocket:has(#games:not([hidden])) #rk{left:calc(50% - 60px);width:120px;text-align:center}body.s-rocket:has(#games:not([hidden])) #rk>img:not(.an){display:block;width:100%}
+body.s-rocket:has(#games:not([hidden])) #rx{top:24px;text-align:center}
+body.s-rocket:has(#games:not([hidden])) #tabs{display:none}body.s-rocket:has(#games:not([hidden])) #go{background:#1e88ff;color:#fff}
+/* Нижнее меню по референсу */
+nav{background:#151c30f2;border-color:#ffffff14;gap:2px}
+nav button{font-size:11px;font-weight:600;padding:8px 0}nav button.on{background:#ffffff10;border-radius:99px}
+nav .mid,nav .mid.on{flex:0 0 66px;height:66px;margin:-14px 4px -6px;border-radius:50%;background:#1e88ff;color:#fff}
+.winter-card{justify-content:flex-start!important;align-items:flex-start!important}.winter-card img{top:auto!important;bottom:4px!important;right:4px!important;left:auto!important;width:auto!important;height:52%!important;object-fit:contain}.winter-card b,.winter-card small{position:relative;z-index:1}
 </style>
 <header><span class="pill"><span id="ava"></span><span id="name">Игрок</span></span>
 <button id="animbtn"></button><button id="wdopen">Вывести</button>
 <span class="pill"><span class="usd">⭐</span><span id="bal">…</span> <button id="plus">+</button></span></header>
 <div id="feed" aria-label="Последние ставки" hidden></div>
-<main id="home"><section id="hero"><div><h1>Арена<br>подарков</h1><p>Весь банк одному, чем больше ставка, тем шире ваша зона</p><button onclick="openGame('arena')">Играть</button></div><i aria-hidden="true"><span data-e="tree">🎄</span><br><span data-e="gift">🎁</span></i></section><div id="grid"><button class="gc tall" style="--a:#7b45e0;--b:#3a1690" onclick="openGame('rocket')"><b>Ракета</b><i aria-hidden="true" data-e="rocket">🚀</i></button><button class="gc " style="--a:#2b7bff;--b:#163ba8" onclick="openGame('arena')"><b>Арена</b><i aria-hidden="true" data-e="arena">⚔️</i></button><button class="gc " style="--a:#22c074;--b:#0d7a48" onclick="openGame('upgrade')"><b>Апгрейд</b><i aria-hidden="true" data-e="upgrade">💎</i></button><button class="gc " style="--a:#22c1e0;--b:#12739f" onclick="openGame('mines')"><b>Мины</b><i aria-hidden="true" data-e="mines">💣</i></button><button class="gc wide" style="--a:#ff5a6e;--b:#b81e46" onclick="tab(4)"><b>Мини-игры</b><i aria-hidden="true"><span data-e="dice">🎲</span><span data-e="slots">🎰</span><span data-e="soccer">⚽</span><span data-e="basket">🏀</span><span data-e="darts">🎯</span><span data-e="bowl">🎳</span></i></button></div></main>
+<main id="home" class="winter-home"><section id="winter-hero"><div class="winter-copy"><h1>Зимняя<br>Арена</h1><p>Игра против других игроков</p><button onclick="openGame('arena')">Играть</button></div><img class="winter-santa" src="assets/hero-santa-BNKzjz-J.webp"><img class="winter-scene" src="assets/hero-night-DIsi6_A5.webp"></section><div class="winter-cases"><button class="winter-card" onclick="openGame('mines')"><b>Мины</b><small>Открывайте клетки</small><img src="assets/case-cat-hero-Bi60lL3j.webp"></button><button class="winter-card friends" onclick="tab(4)"><b>Мини-игры</b><small>Кубик и спорт</small><img src="assets/case-bears-hero-B0axkarQ.webp"></button></div><button class="winter-slot" onclick="openGame('slots')"><span><b>Слоты</b><small>Три барабана</small></span><img src="assets/slot-machine-CAq8sB5Z.webp"></button><div class="winter-games"><button onclick="openGame('rocket')"><b>Ракетка</b><img src="assets/rocket-ship-BTm9AHuk.webp"></button><button onclick="openGame('arena')"><b>Арена</b><img src="assets/arena-pot-CfvI9Pr4.webp"></button><button onclick="openGame('upgrade')"><b>Апгрейд</b><img src="assets/upgrade-genie-CfZWPdXb.webp"></button></div></main>
 <main id="mini" hidden><div class="title"><button class="link" onclick="tab(0)">‹ Назад</button><h2>Мини-игры</h2><span></span></div><div id="minigrid"><button class="gc " style="--a:#ffb02e;--b:#d96a0b" onclick="openGame('slots')"><b>Слоты</b><i aria-hidden="true" data-e="slots">🎰</i></button><button class="gc " style="--a:#ff5a6e;--b:#b81e46" onclick="openGame('dice')"><b>Кубик</b><i aria-hidden="true" data-e="dice">🎲</i></button><button class="gc " style="--a:#3fbf5f;--b:#17753a" onclick="openGame('soccer')"><b>Футбол</b><i aria-hidden="true" data-e="soccer">⚽</i></button><button class="gc " style="--a:#ff8a3d;--b:#c2450f" onclick="openGame('basket')"><b>Баскетбол</b><i aria-hidden="true" data-e="basket">🏀</i></button><button class="gc " style="--a:#e0489b;--b:#8f1d63" onclick="openGame('darts')"><b>Дартс</b><i aria-hidden="true" data-e="darts">🎯</i></button><button class="gc " style="--a:#2b7bff;--b:#163ba8" onclick="openGame('bowl')"><b>Боулинг</b><i aria-hidden="true" data-e="bowl">🎳</i></button></div></main>
 <main id="games" hidden>
 <div class="title"><button class="link" onclick="tab(EXTRA[game]?0:4)">‹ Назад</button><h2 id="title"></h2><span></span></div>
@@ -92,7 +142,7 @@ nav .mid{background:#1e88ff;color:#fff;margin-top:-18px;border-radius:24px}nav .
 <p id="ckmsg" aria-live="polite"></p><div id="cklist"></div></main>
 <main id="hist" hidden><h2>История</h2><div class="card" id="list">Пока пусто</div></main>
 <main id="nft" hidden><h2>Инвентарь</h2><p id="nftmsg"></p><div id="nfts"></div></main>
-<nav><button onclick="tab(5);loadTop()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 01-8 0zM8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v5M8 20h8"/></svg><br>Топ</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(6);checks({act:'list'})"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14l-3-2-3 2-2-2-3 2-2-2-3 2zM8 9h8M8 13h5"/></svg><br>Чеки</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button></nav>
+<nav><button onclick="tab(6);checks({act:'list'})"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14l-3-2-3 2-2-2-3 2-2-2-3 2zM8 9h8M8 13h5"/></svg><br>Чеки</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(5);loadTop()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 01-8 0zM8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v5M8 20h8"/></svg><br>Лидеры</button></nav>
 <div id="wd" hidden><div><h2>Вывод</h2>
 <input id="sum_in" inputmode="decimal" placeholder="Сумма в звёздах">
 <input id="req" maxlength="200" placeholder="Реквизиты, например @username">
@@ -211,23 +261,15 @@ function confetti(){
     e.animate([{transform:'none'},{transform:`translate(${Math.random()*80-40}px,105vh) rotate(${Math.random()*900}deg)`}],
       {duration:1200+Math.random()*1200}).onfinish=()=>e.remove();}
 }
+const SYM=['BAR','🍇','🍋','7'];
+const machine=()=>{$('stage').innerHTML='<div class="slotm"></div>';return $('stage').firstChild};
 async function slotAnim(reels){
-  const win=reels.every(s=>s==3);
-  const names=[win?'bg_win':'bg','lever',...reels.flatMap((s,i)=>['spin'+(i+1),'r'+(i+1)+'_'+(win?'win':N[s])])];
-  const d=await Promise.all(names.map(load)), st=$('stage'); st.innerHTML='';
-  if(d.every(Boolean)){                       // оригинальные слои Telegram
-    play(layer(),d[0],false); play(layer(),d[1],false);
-    const boxes=reels.map(()=>layer());
-    boxes.forEach((b,i)=>play(b,d[2+i*2],true));
-    for(let i=0;i<3;i++){await sleep(still?100:i?400:1200); const a=play(boxes[i],d[3+i*2],false); if(i==2) await done(a)}
-    return;
-  }
-  st.innerHTML='<div class="reels">'+reels.map(s=>'<div class="reel"><div class="strip">'+
-    [...Array(24)].map((_,i)=>'<div>'+S[i==23?s:i%4]+'</div>').join('')+'</div></div>').join('')+'</div>';
-  const a=[...st.querySelectorAll('.strip')].map((e,i)=>e.animate(
-    [{transform:'translateY(0)'},{transform:'translateY(-2070px)'}],
-    {duration:1600+i*400,easing:'cubic-bezier(.2,.6,.2,1)',fill:'forwards'}).finished);
-  await Promise.all(a);
+  const m=machine();
+  m.innerHTML='<div class="win3">'+reels.map(s=>'<div class="r"><div>'+
+    [...Array(24)].map((_,i)=>'<div'+((i==23?s:i%4)?'':' style="font-size:34cqw"')+'>'+SYM[i==23?s:i%4]+'</div>').join('')+'</div></div>').join('')+'</div>';
+  await Promise.all([...m.querySelectorAll('.r>div')].map((e,i)=>e.animate(
+    [{transform:'translateY(0)'},{transform:'translateY(-2300%)'}],
+    {duration:still?100:1600+i*400,easing:'cubic-bezier(.2,.6,.2,1)',fill:'forwards'}).finished));
 }
 async function api(pick,stake){
   const n=throws;
@@ -262,7 +304,7 @@ const balance=r=>{total=r.total;$('bal').textContent=r.balance;$('stake').textCo
 function tab(n){
   $('home').hidden=n!=0; $('games').hidden=n!=3; $('mini').hidden=n!=4; $('hist').hidden=n!=1; $('nft').hidden=n!=2; $('top').hidden=n!=5; $('checks').hidden=n!=6;
   if(n==2) loadNft();
-  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[1,-1,3,1,1,0,2][n]));
+  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[2,-1,1,2,2,3,0][n]));
 }
 function itemCard(n,label,action){
   const el=(t,x)=>{const e=document.createElement(t); if(x) e.textContent=x; return e};
@@ -330,19 +372,15 @@ function button(x,name,k){
 }
 async function mode(g,n=1){
   if(busy) return; game=g; throws=n; sel=null; $('msg').textContent=''; $('picks').innerHTML=''; $('throws').innerHTML=''; $('stage').className='';
-  $('title').textContent=NAMES[g];
+  $('title').textContent=NAMES[g]; document.body.classList.toggle('s-slots',g=='slots'); document.body.classList.toggle('s-mines',g=='mines'); document.body.classList.toggle('s-upgrade',g=='upgrade'); document.body.classList.toggle('s-arena',g=='arena'); document.body.classList.toggle('s-rocket',g=='rocket'); $('go').textContent='Играть';
   $('stage').classList.toggle('sq',g=='mines'||g=='arena'); $('picks').parentElement.hidden=false; $('upbox').hidden=true; $('agifts').hidden=true; clearTimeout(aTimer); $('plist').textContent='';
   [...$('tabs').children].forEach(b=>b.classList.toggle('on',b.dataset.g==g));
   if(EXTRA[g]) return extraMode(g);
-  if(g=='slots') $('stage').innerHTML='<div class="reels">'+'<div class="reel"><div class="strip"><div>7️⃣</div></div></div>'.repeat(3)+'</div>';
+  if(g=='slots') machine();
   else svg(SCENE[g]());
   lock(true);
   const idle=g=='slots'?null:await load(g+'0');
   if(idle){$('stage').innerHTML='';play(layer(),idle,true)}
-  if(g=='slots'){                           // автомат из Telegram в покое
-    const d=await Promise.all(['bg','lever','r1_win','r2_win','r3_win'].map(load));
-    if(d.every(Boolean)){$('stage').innerHTML='';d.forEach(x=>play(layer(),x,false))}
-  }
   let r;
   try{r=await api(null)}catch(e){r={error:'Нет связи'}}
   lock(false);
@@ -364,7 +402,8 @@ function grid(r){
   $('stage').innerHTML='<div class="mg"></div>';
   const open=r?.game?.opened||r?.opened||[];
   for(let i=0;i<25;i++){const b=document.createElement('button');
-    if(r?.mines?.includes(i)) b.append(em('mines')); else if(open.includes(i)) b.append(em('upgrade'));
+    const art=r?.mines?.includes(i)?'assets/mine-bomb-CIEUNurQ.webp':open.includes(i)?'assets/mine-gem-q2wTklEP.webp':'';
+    if(art){const im=new Image(); im.src=art; im.alt=''; b.append(im)}
     b.onclick=()=>{if(live&&!open.includes(i)) act('open',{cell:i})};
     $('stage').firstChild.append(b)}
 }
@@ -399,9 +438,10 @@ async function act(a,more){
 // общая ракета: сервер ведёт раунд, здесь только показываем
 let rkGen=0, rkSeq=0, rkApplied=0, rkData=null, rkLaunch=0, rkSending=false, rkRecorded=0;
 const rkOn=gen=>gen==rkGen&&game=='rocket';
+function rkArt(){ const im=new Image(); im.src='assets/rocket-ship-BTm9AHuk.webp'; im.alt=''; $('rk').replaceChildren(im) }
 function rocketStart(){
   const gen=++rkGen; rkData=null; rkSending=false;
-  $('stage').innerHTML='<div><div id="rx"></div><div id="rk">🚀</div></div>'; anim($('rk'),'rocket');
+  $('stage').innerHTML='<div><div id="rx"></div><div id="rk">🚀</div></div>'; rkArt();
   const poll=async()=>{ if(!rkOn(gen)) return; if(!$('games').hidden) await rocketSync('rstate',gen); setTimeout(poll,700) };
   const draw=()=>{ if(!rkOn(gen)) return; rocketDraw(); requestAnimationFrame(draw) };
   poll(); draw();
@@ -415,7 +455,7 @@ async function rocketSync(a,gen){
     if(seq<rkApplied) return;
     rkApplied=seq; balance(r);
     const d=r.r, me=d.players.find(p=>p.you);
-    if(!rkData||rkData.id!=d.id){ $('msg').textContent=''; $('rk').textContent=''; anim($('rk'),'rocket') }
+    if(!rkData||rkData.id!=d.id){ $('msg').textContent=''; $('rk').textContent=''; rkArt() }
     if(d.phase=='end'&&rkData?.phase!='end') $('rk').replaceChildren(em('boom'));
     rkData=d; rkLaunch=performance.now()-d.t*1000;
     $('plist').replaceChildren(...d.players.map(p=>{const e=document.createElement('p');
@@ -463,7 +503,7 @@ async function extraMode(g){
     b.onclick=()=>{opt=v;[...$('throws').children].forEach(e=>e.classList.toggle('on',e==b))}; $('throws').append(b);
   }
   $('picks').parentElement.hidden=true;
-  if(g=='mines') grid(); else $('stage').innerHTML='<div><div id="rk">🚀</div></div>'; anim($('rk'),'rocket');
+  if(g=='mines') grid(); else $('stage').innerHTML='<div><div id="rk">🚀</div></div>'; rkArt();
   if(g=='mines') await act('state'); else if(g=='rocket') rocketStart();
   else if(g=='arena'){arenaField(); arena('a_state')} else {$('upbox').hidden=false; ring(0); upgrade('inv')}
 }
@@ -473,7 +513,9 @@ const COLORS=['#2f6fe4','#d93d5c','#21a86b','#e58a1f','#7b45e0','#1fa9c9','#c93f
 function arenaField(players=[]){
   $('stage').innerHTML='<div id="ar"><div id="zones"></div><div id="bl"></div></div>';
   $('zones').replaceChildren(...players.map((p,i)=>{const d=document.createElement('div');
-    d.style.cssText=`flex:${p.cents} 0 0;background:${COLORS[i%COLORS.length]}`; return d}));
+    d.style.cssText=`flex:${p.cents} 0 0;background:${COLORS[i%COLORS.length]}`;
+    const t=document.createElement('b'); t.textContent=Array.from(p.name||'?')[0]; d.append(t); return d}));
+  $('stage').dataset.total='Всего · '+players.reduce((a,p)=>a+(Number(p.bet)||0),0)+' ⭐';
 }
 function roster(players){
   const total=players.reduce((s,p)=>s+p.cents,0);
@@ -556,6 +598,7 @@ function paint(){
     const t=upTile('pick'+((n?n.id:'')==$(ids[upSide]).value?' on':''),n,'',n?'':cards.total+' ⭐');
     t.disabled=busy; t.onclick=()=>{$(ids[upSide]).value=n?n.id:''; $('msg').textContent=''; odds()}; return t;
   }));
+  if(!upSide&&!all[0].length) $('uplist').insertAdjacentHTML('beforeend','<div class="noduck"><img src="assets/empty-duck.webp" alt="">У вас пока нет подарков</div>');
 }
 function odds(){
   const own=cards.items?.find(i=>i.id==$('upitem').value), t=cards.targets?.find(i=>i.id==$('uptarget').value);
@@ -661,6 +704,8 @@ $('wdsend').onclick=async()=>{
 };
 load('star').then(d=>{if(d){const e=document.querySelector('.usd');e.textContent='';play(e,d,true)}});
 $('go').onclick=go;
+const goText=()=>{if(game=='slots') $('go').textContent='Крутить за '+$('stake').textContent};
+new MutationObserver(goText).observe($('stake'),{childList:true,characterData:true,subtree:true});
 let feedLast='';
 async function feed(){
   try{
