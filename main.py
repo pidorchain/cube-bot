@@ -1650,8 +1650,9 @@ async def send_stars(r, sent: list):
 
 
 async def send_item(r, sent: list):
-    if r["price"] and r["price"] > AUTO_WD_MAX * 100:
-        raise Manual("предмет дороже лимита AUTO_WD_MAX")
+    price = r["price"] or (await nft_card(r))["cents"]   # у NFT цена в заявке не хранится
+    if not price or price > AUTO_WD_MAX * 100:
+        raise Manual("нет цены или предмет дороже лимита AUTO_WD_MAX")
     if r["gift"] == "__gift":
         # какой именно подарок придёт, неважно: главное та же стоимость
         stars = (r["price"] or 0) // 100
@@ -4051,7 +4052,7 @@ async def do_upgrade(uid, u, body, client, out):
     if roll < chance:
         await pool.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)", uid, *won)
         if not own:     # ставили звёзды: выигранный подарок уменьшает проигрыш для кешбэка
-            await pool.execute("INSERT INTO cb_item(user_id, amount) VALUES($1,$2)", uid, won[2])
+            await pool.execute("INSERT INTO cb_item(user_id, amount) VALUES($1,$2)", uid, price)
     source = (await nft_card(own)) if own else None
     source = f"{source['name']} {source['model']}".strip() if source else f"{fmt(value)} ⭐"
     await feed_add(uid, "⬆️", f"{source} → {name} ({chance * 100:.1f}%): "
