@@ -3503,6 +3503,12 @@ async def on_startup(app: web.Application):
     app["live_task"] = asyncio.create_task(live_loop())
     app["tour_task"] = asyncio.create_task(tour_loop())
     app["anim_task"] = asyncio.create_task(fetch_anim())
+    try:                                            # кнопка «Играть» рядом с полем ввода
+        from aiogram.types import MenuButtonWebApp
+        await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
+            text="🎮 Играть", web_app=WebAppInfo(url=f"{BASE_URL.rstrip('/')}/app")))
+    except Exception as e:
+        logging.warning("кнопка меню не установлена: %s", e)
 
 
 async def on_shutdown(app: web.Application):
