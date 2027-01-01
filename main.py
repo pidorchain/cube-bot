@@ -1943,8 +1943,7 @@ def waiting_channel(m: Message) -> bool:
 
 async def channels_screen():
     text = "📢 Каналы обязательной подписки\n\n"
-    text += ("\n".join(f"{i}. {c['title']} ({c['chat_id']})\n{c['url']}"
-                       for i, c in enumerate(CHANNELS, 1))
+    text += ("\n".join(f"{i}. {c['title'][:40]}" for i, c in enumerate(CHANNELS, 1))
              or "Список пуст, подписка не требуется.")
     rows = [[ib(f"🗑 Удалить: {c['title'][:30]}", f"subch:del:{c['chat_id']}")] for c in CHANNELS]
     rows.append([ib("➕ Добавить канал", "subch:add")])
@@ -1997,7 +1996,7 @@ async def subch_input(m: Message):
         chat = await fetch_chat(ref)
         public = f"https://t.me/{chat['username']}" if chat.get("username") else ""
         me = await channel_member(chat["id"], public, bot.id)
-        if chat["type"] != "channel" or me.status not in ("administrator", "creator"):
+        if chat["type"] != "channel" or me["status"] not in ("administrator", "creator"):
             return await m.answer("❌ Это должен быть канал, где бот назначен админом")
         url = link or (f"https://t.me/{chat['username']}" if chat.get("username") else "")
         if not url:
@@ -2006,15 +2005,16 @@ async def subch_input(m: Message):
         logging.warning("add channel failed: %s", e)
         return await m.answer(
             "❌ Не получилось. Проверьте, что бот админ канала и может приглашать по ссылке.\n"
-            f"Ответ Telegram: {e}", parse_mode=None)
+            f"Ответ Telegram: {str(e)[:300]}", parse_mode=None)
     await pool.execute(
         "INSERT INTO sub_channels(chat_id, title, url) VALUES($1,$2,$3) "
         "ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title, url=EXCLUDED.url",
         chat["id"], chat.get("title") or str(chat["id"]), url)
     await load_channels()
     ADMIN_STATE.pop(m.from_user.id, None)
+    await m.answer("✅ Канал добавлен", parse_mode=None)
     text, kb = await channels_screen()
-    await m.answer("✅ Канал добавлен\n\n" + text, reply_markup=kb, parse_mode=None)
+    await m.answer(text, reply_markup=kb, parse_mode=None)
 
 
 # ---------- рассылка ----------
@@ -2382,9 +2382,11 @@ async def chdiag(m: Message, command: CommandObject):
     """/chdiag @канал — сырые ответы сервера Bot API."""
     if not is_admin(m.from_user.id):
         return
-    ref = (command.args or "").strip()
-    if not ref:
-        return await m.answer("Напишите: /chdiag @канал", parse_mode=None)
+    args = (command.args or "").split()
+    if not args:
+        return await m.answer("Напишите: /chdiag @канал ID_второго_аккаунта", parse_mode=None)
+    ref = args[0]
+    other = int(args[1]) if len(args) > 1 and args[1].isdigit() else None
 
     async def call(method, **params):
         url = bot.session.api.api_url(token=TOKEN, method=method)
@@ -2399,11 +2401,15 @@ async def chdiag(m: Message, command: CommandObject):
     lines = [f"getChat({ref}): {info.get('id') if chat.get('ok') else chat.get('description')}"]
     ids = [ref] + ([info["id"]] if info.get("id") else [])
     for cid in ids:
-        for who_, uid in (("бот", bot.id), ("вы", m.from_user.id)):
+        for who_, uid in (("бот", bot.id), ("вы", m.from_user.id), ("второй", other)):
+            if uid is None:
+                continue
             r = await call("getChatMember", chat_id=cid, user_id=uid)
             res = r["result"].get("status") if r.get("ok") else r.get("description")
             lines.append(f"getChatMember({cid}, {who_}): {res}")
-    await m.answer("\n".join(lines), parse_mode=None)
+    saved = await pool.fetch("SELECT chat_id FROM sub_channels")
+    lines.append(f"В базе каналов: {len(saved)} {[r['chat_id'] for r in saved]}")
+    await m.answer("\n".join(lines)[:1500], parse_mode=None)
 
 
 @dp.message(Command("addch"), F.chat.type == "private")
@@ -2673,26 +2679,29 @@ PENDING_START: dict = {}       # uid -> /start с реф. ссылкой, при
 CHANNELS: list = []            # кэш таблицы sub_channels
 
 
-async def fetch_chat(ref) -> dict:
-    """getChat без разбора aiogram: сервер из BOT_API_URL отдаёт не все обязательные поля."""
-    url = bot.session.api.api_url(token=TOKEN, method="getChat")
-    async with http.post(url, json={"chat_id": ref},
-                         timeout=aiohttp.ClientTimeout(total=20)) as r:
+async def raw_api(method: str, **params) -> dict:
+    """Запрос без разбора aiogram: сервер из BOT_API_URL отдаёт не все обязательные поля."""
+    url = bot.session.api.api_url(token=TOKEN, method=method)
+    async with http.post(url, json=params, timeout=aiohttp.ClientTimeout(total=20)) as r:
         data = await r.json(content_type=None)
     if not data.get("ok"):
-        raise RuntimeError(data.get("description", "getChat failed"))
+        raise RuntimeError(data.get("description", method + " failed"))
     return data["result"]
 
 
-async def channel_member(chat_id, url: str, uid: int):
-    """getChatMember по ID, а если сервер его не принимает — по @username из ссылки."""
+async def fetch_chat(ref) -> dict:
+    return await raw_api("getChat", chat_id=ref)
+
+
+async def channel_member(chat_id, url: str, uid: int) -> dict:
+    """getChatMember по ID, а если сервер его не принимает, по @username из ссылки."""
     try:
-        return await bot.get_chat_member(chat_id, uid)
-    except Exception:
+        return await raw_api("getChatMember", chat_id=chat_id, user_id=uid)
+    except RuntimeError:
         mt = re.fullmatch(r"https://t\.me/(\w+)/?", url)
         if not mt:
             raise
-        return await bot.get_chat_member("@" + mt[1], uid)
+        return await raw_api("getChatMember", chat_id="@" + mt[1], user_id=uid)
 
 
 async def load_channels():
@@ -2725,11 +2734,15 @@ async def missing_channels(uid: int) -> list:
         try:
             mem = await channel_member(ch["chat_id"], ch["url"], uid)
         except Exception as e:
+            if any(x in str(e) for x in ("USER_NOT_PARTICIPANT", "PARTICIPANT_ID_INVALID",
+                                         "user not found", "member not found")):
+                missing.append(ch)
+                continue
             # бот потерял админку: не блокируем всех, но пишем в лог
             logging.warning("sub check failed for %s: %s", ch["chat_id"], e)
             continue
-        if not (mem.status in ("member", "administrator", "creator")
-                or (mem.status == "restricted" and getattr(mem, "is_member", False))):
+        if not (mem["status"] in ("member", "administrator", "creator")
+                or (mem["status"] == "restricted" and mem.get("is_member"))):
             missing.append(ch)
     if not missing:
         SUB_OK[uid] = time.time() + 600
