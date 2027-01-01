@@ -2406,6 +2406,22 @@ async def chdiag(m: Message, command: CommandObject):
     await m.answer("\n".join(lines), parse_mode=None)
 
 
+@dp.message(Command("addch"), F.chat.type == "private")
+async def addch(m: Message, command: CommandObject):
+    """/addch @канал — добавить канал без кнопок, с выводом любой ошибки."""
+    if not is_admin(m.from_user.id):
+        return
+    ref = (command.args or "").strip()
+    if not ref:
+        return await m.answer("Напишите: /addch @канал", parse_mode=None)
+    await m.answer("⏳ Проверяю канал…")
+    try:
+        await subch_input(m.model_copy(update={"text": ref}).as_(bot))
+    except Exception as e:
+        logging.exception("addch failed")
+        await m.answer(f"❌ Ошибка: {type(e).__name__}: {e}"[:3500], parse_mode=None)
+
+
 @dp.message(F.chat.type == "private", F.text, waiting_admin)
 async def admin_input(m: Message):
     uid = m.from_user.id
