@@ -36,7 +36,7 @@ from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, Update, Bu
                            InlineQuery, InlineQueryResultPhoto,
                            InlineQueryResultsButton,
                            InlineKeyboardMarkup, InlineKeyboardButton,
-                           ReplyKeyboardMarkup, KeyboardButton,
+                           ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove,
                            LabeledPrice, PreCheckoutQuery)
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 try:
@@ -1297,15 +1297,41 @@ async def screen_check_view(ev, uid, code):
     await show(ev, text, InlineKeyboardMarkup(inline_keyboard=rows))
 
 
+# ---------- всё управление в мини-аппе ----------
+def app_kb(lang):
+    url = (BASE_URL or "").rstrip("/") + "/app"
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="🎮 Open app" if lang == "en" else "🎮 Открыть приложение", web_app=WebAppInfo(url=url))]])
+
+
+async def send_app(chat_id, lang, note=""):
+    text = "Tap the button to play 👇" if lang == "en" else "Жмите кнопку, чтобы играть 👇"
+    await bot.send_message(chat_id, f"{note}\n\n{text}" if note else text, reply_markup=app_kb(lang))
+
+
+class MiniAppOnly(BaseMiddleware):
+    """Игрокам в боте доступны только /start, оплата и проверка подписки. Админу — всё."""
+    async def __call__(self, handler, event, data):
+        if is_admin(event.from_user.id if event.from_user else 0):
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            if event.data == "subcheck" or (event.data or "").startswith("vote:"):
+                return await handler(event, data)
+            return await event.answer("Всё управление теперь в приложении: отправьте /start", show_alert=True)
+        if event.successful_payment:
+            return await handler(event, data)
+        if event.chat.type != "private":          # в группах бот молчит
+            return
+        if re.match(r"/start(@\w+)?(\s|$)", event.text or ""):
+            return await handler(event, data)
+        await send_app(event.chat.id, await gate_lang(event.from_user))
+
+
 # ---------- команды и кнопки ----------
 @dp.message(Command("start"))
 async def cmd_start(m: Message, command: CommandObject):
-    if m.chat.type != "private":              # в чате — только ссылка на бота
-        u = await get_user(m.from_user.id)
-        return await m.answer(T(u["lang"], "grp_added") + "\n\n/game · /bet 1 · /balance", reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(
-                text=T(u["lang"], "grp_open"),
-                url=f"https://t.me/{await bot_username()}?start=")]]))
+    if m.chat.type != "private":
+        return
     uid = m.from_user.id
     arg = (command.args or "").strip()
     ref = None
@@ -1322,23 +1348,25 @@ async def cmd_start(m: Message, command: CommandObject):
     u = await get_user(uid)
     lang = u["lang"]
     await pool.execute("UPDATE users SET full_name=$1 WHERE id=$2", m.from_user.full_name, uid)
-    await m.answer(T(lang, "welcome"), reply_markup=reply_kb(lang))
-    if arg.startswith("C") and len(arg) > 4:
+    try:                          # убираем старую клавиатуру под полем ввода
+        tmp = await m.answer("⏳", reply_markup=ReplyKeyboardRemove())
+        await tmp.delete()
+    except Exception:
+        logging.warning("не удалось убрать клавиатуру у %s", uid)
+    note = ""
+    if arg.startswith("C") and len(arg) > 4:      # ссылка на чек
         res = await activate_check(uid, arg[1:])
         if res[0] == "ok":
             u = await get_user(uid)
-            await m.answer(T(lang, "ck_ok", a=fmt(res[1]), bal=fmt(u["balance"])))
+            note = T(lang, "ck_ok", a=fmt(res[1]), bal=fmt(u["balance"]))
             try:
                 cu = await get_user(res[2])
                 await bot.send_message(res[2], T(cu["lang"], "ck_creator_note", u=res[3], n=res[4]))
             except Exception:
                 logging.exception("check notify failed")
         else:
-            await m.answer(T(lang, "ck_" + res[0]))
-        return await screen_main(m, uid)
-    if arg == "checks":
-        return await screen_checks(m, uid)
-    await screen_main(m, uid)
+            note = T(lang, "ck_" + res[0])
+    await send_app(m.chat.id, lang, note)
 
 
 @dp.message(Command("wallet", "balance"))
@@ -1776,7 +1804,6 @@ async def check_kb(lang, code, back):
     return [[share], back]
 
 
-@dp.inline_query()
 async def inline_checks(q: InlineQuery):
     """@бот в любом чате -> ваши активные чеки картинками (нужен /setinline)."""
     logging.info("INLINE от %s, запрос=%r", q.from_user.id, q.query)
@@ -2860,6 +2887,8 @@ class SubGate(BaseMiddleware):
 
 dp.message.outer_middleware(SubGate())
 dp.callback_query.outer_middleware(SubGate())
+dp.message.outer_middleware(MiniAppOnly())
+dp.callback_query.outer_middleware(MiniAppOnly())
 
 
 @dp.callback_query(F.data == "subcheck")
@@ -2883,8 +2912,7 @@ async def sub_check(c: CallbackQuery):
             logging.exception("pending start replay failed")
     u = await get_user(user.id)
     await pool.execute("UPDATE users SET full_name=$1 WHERE id=$2", user.full_name, user.id)
-    await c.message.answer(T(u["lang"], "welcome"), reply_markup=reply_kb(u["lang"]))
-    await screen_main(c.message, user.id)
+    await send_app(c.message.chat.id, u["lang"])
 
 
 # ---------- заработок на чатах ----------
@@ -2930,7 +2958,6 @@ async def screen_chat_top(ev, uid):
         [ib(T(lang, "back"), "m:earn")]]))
 
 
-@dp.my_chat_member()
 async def bot_chat_status(ev: ChatMemberUpdated):
     """Бота добавили в чат / убрали из чата."""
     if ev.chat.type not in GROUP_TYPES:
@@ -2970,14 +2997,12 @@ async def chat_join(chat, user):
         "ON CONFLICT DO NOTHING", user.id, owner, chat.id, user.full_name)
 
 
-@dp.chat_member()
 async def on_chat_member(ev: ChatMemberUpdated):
     """Работает, если бот — админ чата."""
     if ev.old_chat_member.status in LEFT and ev.new_chat_member.status in JOINED:
         await chat_join(ev.chat, ev.new_chat_member.user)
 
 
-@dp.message(F.new_chat_members)
 async def on_new_members(m: Message):
     """Служебное сообщение «вступил в чат» (приходит и без прав админа)."""
     for user in m.new_chat_members:
@@ -3467,19 +3492,8 @@ async def emoji_ids(m: Message):
 
 # ---------- запуск (webhook) ----------
 COMMANDS = {
-    "ru": [BotCommand(command="start", description="Главное меню"),
-           BotCommand(command="wallet", description="Кошелек"),
-           BotCommand(command="game", description="Список игр"),
-           BotCommand(command="bet", description="Изменить ставку"),
-           BotCommand(command="lang", description="Сменить язык"),
-           BotCommand(command="tour", description="Турнир недели"),
-           BotCommand(command="app", description="Мини-апп")],
-    "en": [BotCommand(command="start", description="Main menu"),
-           BotCommand(command="wallet", description="Wallet"),
-           BotCommand(command="game", description="Games"),
-           BotCommand(command="bet", description="Change stake"),
-           BotCommand(command="lang", description="Change language"),
-           BotCommand(command="tour", description="Weekly tournament")],
+    "ru": [BotCommand(command="start", description="Открыть приложение")],
+    "en": [BotCommand(command="start", description="Open the app")],
 }
 
 
@@ -3675,6 +3689,28 @@ async def do_gift(uid, act, body):
         await add_balance(uid, cents, "gift")
 
 
+NFT_SELL_RATE = float(os.environ.get("NFT_SELL_RATE", "1"))   # доля от floor при продаже NFT (0.9 = 90%)
+
+
+async def do_nft_sell(uid, body, out):
+    item = body.get("item")
+    if type(item) is not int or not 0 < item < 2 ** 31:
+        return "Неверный запрос"
+    own = await pool.fetchrow("SELECT * FROM inv WHERE id=$1 AND uid=$2 AND gift<>'__gift'", item, uid)
+    if not own:
+        return "Предмет не найден"
+    cents = int((await nft_card(own))["cents"] * NFT_SELL_RATE)
+    if cents <= 0:
+        return "Нет цены на MarketApp, попробуйте позже"
+    # предмет списывается и звёзды начисляются вместе; повторное нажатие не заплатит дважды
+    async with pool.acquire() as conn, conn.transaction():
+        if not await conn.fetchval("DELETE FROM inv WHERE id=$1 AND uid=$2 RETURNING id", item, uid):
+            return "Предмет не найден"
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", cents, uid)
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'gift',$2)", uid, cents)
+    out["note"] = f"Продано за {fmt(cents)} ⭐"
+
+
 def wdi_card(r):
     what = f"Подарок {GIFTS.get(r['model'], {}).get('emoji', '🎁')} (id {r['model']})" if r["gift"] == "__gift" else f"{r['gift']} {r['model']}"
     return (f"🎁 Вывод предмета #{r['id']}\n"
@@ -3735,31 +3771,46 @@ async def nft_card(r) -> dict:
         return gift_card(r["model"], r["price"], r["id"])
     price = (await nft_prices(r["gift"])).get(nft_key(r["model"]), 0)
     return {"id": r["id"], "name": r["gift"], "model": r["model"], "cents": price,
-            "price": fmt(price) if price else None, "img": nft_url(r["gift"], r["model"], "png")}
+            "price": fmt(price) if price else None,
+            "sell": fmt(int(price * NFT_SELL_RATE)) if int(price * NFT_SELL_RATE) > 0 else None, "img": nft_url(r["gift"], r["model"], "png")}
 
 
 async def do_upgrade(uid, u, body, client, out):
-    t = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(body["target"]))
+    target = str(body["target"])
+    if target.startswith("g"):                 # обычный подарок Telegram: "g<id>"
+        gid = target[1:]
+        if gid not in GIFTS:
+            return "Подарок недоступен"
+        won = ("__gift", gid, GIFTS[gid]["cents"])
+        price, k, name = won[2], RTP, gift_card(gid, won[2])["name"]
+    else:                                      # NFT-модель
+        if not TON_STARS:
+            return "Админ не задал курс TON_STARS"
+        t = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(target))
+        if not t:
+            return "Предмет не найден"
+        won = (t["gift"], t["model"], None)
+        price, k, name = (await nft_card(t))["cents"], 1, f"{t['gift']} {t['model']}"
     item = body.get("item")
     own = await pool.fetchrow("SELECT * FROM inv WHERE id=$1 AND uid=$2", int(item), uid) if item else None
-    if not t or (item and not own):
+    if item and not own:
         return "Предмет не найден"
-    price = (await nft_card(t))["cents"]
     value = (await nft_card(own))["cents"] if own else u["bet"]
     if not price or not value:
         return "Нет цены на MarketApp"
-    chance = value / price
-    if chance > 0.8:
+    if value / price > 0.8:
         return "Шанс выше 80%: выберите цель дороже"
+    chance = value / price * k
     if own:
-        await pool.execute("DELETE FROM inv WHERE id=$1", own["id"])
+        if not await pool.fetchval("DELETE FROM inv WHERE id=$1 AND uid=$2 RETURNING id", own["id"], uid):
+            return "Предмет не найден"
     elif not await try_take(uid, value):
         return "Не хватает баланса"
     seed = await fair_take(uid)
     roll = int(fair_hex(seed, client, 0)[:13], 16) / 2 ** 52
     if roll < chance:
-        await pool.execute("INSERT INTO inv(uid,gift,model) VALUES($1,$2,$3)", uid, t["gift"], t["model"])
-    out["up"] = {"win": roll < chance, "roll": roll, "chance": chance, "name": f"{t['gift']} {t['model']}"}
+        await pool.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)", uid, *won)
+    out["up"] = {"win": roll < chance, "roll": roll, "chance": chance, "name": name}
     out["fair"] = {"kind": "upgrade", "seed": seed, "hash": sha(seed), "client": client, "chance": chance}
 
 
@@ -3792,13 +3843,23 @@ async def arena_resolve():
             win = i
             break
     prize = int(pot * (1 - ARENA_FEE))
-    res = {"x": x, "y": y, "win": win, "prize": fmt(prize),
+    # поставленные подарки идут победителю, пока помещаются в приз (от дорогих к дешёвым); остаток звёздами
+    gifts, stars = [], prize
+    for b in sorted((b for b in bets if b["gift"]), key=lambda b: -b["bet"]):
+        if b["bet"] <= stars:
+            gifts.append(b)
+            stars -= b["bet"]
+    res = {"x": x, "y": y, "win": win, "prize": fmt(prize), "stars": fmt(stars) if stars else None,
+           "gifts": [GIFTS.get(b["gift"], {}).get("emoji", "🎁") for b in gifts],
            "fair": {"kind": "arena", "seed": r["seed"], "hash": sha(r["seed"]), "client": words,
                     "bets": [b["bet"] for b in bets], "win": win}}
     async with pool.acquire() as conn, conn.transaction():   # итог и выплата вместе
         await conn.execute("UPDATE arena_round SET res=$1 WHERE id=$2", json.dumps(res), r["id"])
-        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", prize, bets[win]["uid"])
-        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'win',$2)", bets[win]["uid"], prize)
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", stars, bets[win]["uid"])
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'win',$2)", bets[win]["uid"], stars)
+        for b in gifts:
+            await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,'__gift',$2,$3)",
+                               bets[win]["uid"], b["gift"], b["bet"])
 
 
 async def arena_loop():
@@ -3814,7 +3875,8 @@ async def arena_loop():
 
 
 def arena_players(bets, uid):
-    return [{"name": b["name"], "cents": b["bet"], "bet": fmt(b["bet"]), "you": b["uid"] == uid} for b in bets]
+    return [{"name": b["name"], "cents": b["bet"], "bet": fmt(b["bet"]), "you": b["uid"] == uid,
+             "gift": GIFTS.get(b["gift"], {}).get("emoji", "🎁") if b["gift"] else None} for b in bets]
 
 
 async def do_arena(uid, u, act, body, client, out):
@@ -3824,17 +3886,35 @@ async def do_arena(uid, u, act, body, client, out):
         bets = await arena_bets(r["id"]) if r else []
         joined = any(b["uid"] == uid for b in bets)
         if act == "a_cancel" and joined and not r["ends"]:
-            await pool.execute("DELETE FROM arena_bet WHERE round=$1 AND uid=$2", r["id"], uid)
-            await add_balance(uid, u["bet"] if not bets else bets[0]["bet"], "refund")
+            async with pool.acquire() as conn, conn.transaction():
+                old = await conn.fetchrow("DELETE FROM arena_bet WHERE round=$1 AND uid=$2 RETURNING bet, gift",
+                                          r["id"], uid)
+                if old and old["gift"]:     # подарок возвращается подарком, а не звёздами
+                    await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,'__gift',$2,$3)",
+                                       uid, old["gift"], old["bet"])
+            if old and not old["gift"]:
+                await add_balance(uid, old["bet"], "refund")
         elif act == "a_join" and not joined:
-            if not await try_take(uid, u["bet"]):
+            item = body.get("item")
+            if item is not None and (type(item) is not int or not 0 < item < 2 ** 31):
+                return "Неверный запрос"
+            if item is None and not await try_take(uid, u["bet"]):
                 return "Не хватает баланса"
             if not r:
                 await pool.execute("INSERT INTO arena_round(seed) VALUES($1)", secrets.token_hex(32))
                 r = await arena_current()
             name = json.loads(dict(parse_qsl(body["initData"]))["user"]).get("first_name") or "Игрок"
-            await pool.execute("INSERT INTO arena_bet(round,uid,bet,name,word) VALUES($1,$2,$3,$4,$5)",
-                               r["id"], uid, u["bet"], name[:20], client)
+            # подарок списывается и ставка создаётся вместе
+            async with pool.acquire() as conn, conn.transaction():
+                bet, gift = u["bet"], None
+                if item is not None:
+                    own = await conn.fetchrow(
+                        "DELETE FROM inv WHERE id=$1 AND uid=$2 AND gift='__gift' RETURNING model, price", item, uid)
+                    if not own or not own["price"]:
+                        return "Подарок не найден"
+                    bet, gift = own["price"], own["model"]
+                await conn.execute("INSERT INTO arena_bet(round,uid,bet,name,word,gift) VALUES($1,$2,$3,$4,$5,$6)",
+                                   r["id"], uid, bet, name[:20], client, gift)
             if not r["ends"] and len(await arena_bets(r["id"])) >= 2:
                 await pool.execute("UPDATE arena_round SET ends=$1 WHERE id=$2", time.time() + ARENA_WAIT, r["id"])
         r = await arena_current()
@@ -3842,6 +3922,8 @@ async def do_arena(uid, u, act, body, client, out):
             bets = await arena_bets(r["id"])
             out["round"] = {"id": r["id"], "hash": sha(r["seed"]), "players": arena_players(bets, uid),
                             "left": max(0, math.ceil(r["ends"] - time.time())) if r["ends"] else None}
+        out["gifts"] = [gift_card(g["model"], g["price"], g["id"]) for g in await pool.fetch(
+            "SELECT * FROM inv WHERE uid=$1 AND gift='__gift' AND price>0 ORDER BY price DESC, id LIMIT 50", uid)]
         seen = body.get("seen")
         if type(seen) is int and 0 < seen < 2 ** 31:
             old = await pool.fetchrow("SELECT res FROM arena_round WHERE id=$1 AND res IS NOT NULL", seen)
@@ -3948,6 +4030,42 @@ async def do_rocket(uid, u, act, body, client, out):
             data["fair"] = {"kind": "rocket", "seed": r["seed"], "hash": sha(r["seed"]), "client": words}
 
 
+async def webapp_topup(request: web.Request):
+    """Пополнение из мини-аппа: ссылка на счёт; chat=true — запасной путь, счёт в чат. stars=0 — только баланс."""
+    try:
+        body = await request.json()
+        uid = webapp_user(body["initData"])
+        stars = body["stars"]
+    except (ValueError, KeyError, TypeError):
+        return web.json_response({"error": "Неверный запрос"})
+    if uid is None:
+        return web.json_response({"error": f"Вход не прошёл: {WEBAPP_WHY}"})
+    if not is_admin(uid) and await missing_channels(uid):
+        return web.json_response({"error": "Сначала подпишитесь на канал (напишите боту /start)"})
+    u = await get_user(uid)
+    lang = u["lang"]
+    if type(stars) is int and stars == 0:
+        return web.json_response({"balance": fmt(u["balance"])})
+    if not STARS_ON:
+        return web.json_response({"error": T(lang, "demo_alert")})
+    if type(stars) is not int or not 1 <= stars <= STAR_MAX:
+        return web.json_response({"error": T(lang, "stars_range", mx=STAR_MAX)})
+    try:
+        if body.get("chat"):
+            await send_stars_invoice(uid, uid, stars)
+            return web.json_response({"ok": "Счёт отправлен в чат с ботом, оплатите его там"})
+        title = T(lang, "stars_inv_title")
+        link = await bot.create_invoice_link(
+            title=title, description=T(lang, "stars_inv_desc", a=fmt(stars * STAR_C)),
+            payload=f"stars:{uid}:{stars}", currency="XTR", provider_token="",
+            prices=[LabeledPrice(label=title, amount=stars)])
+    except Exception:
+        logging.exception("не удалось создать счёт для %s", uid)
+        # ссылку сервер мог не поддержать: мини-апп попробует счёт в чат
+        return web.json_response({"error": "Не удалось создать счёт", "retry_chat": not body.get("chat")})
+    return web.json_response({"link": link})
+
+
 async def webapp_social(request: web.Request):
     """Топ и чеки для мини-приложения."""
     try:
@@ -4041,15 +4159,16 @@ async def webapp_extra(request: web.Request):
         if act.startswith("a_"):
             if err := await do_arena(uid, u, act, body, client, out):
                 return web.json_response({"error": err})
-        elif act in ("inv", "upgrade", "gift_buy", "gift_sell", "item_wd"):
+        elif act in ("inv", "upgrade", "gift_buy", "gift_sell", "nft_sell", "item_wd"):
             if act.startswith("gift_"):
                 if err := await do_gift(uid, act, body):
+                    return web.json_response({"error": err})
+            if act == "nft_sell":
+                if err := await do_nft_sell(uid, body, out):
                     return web.json_response({"error": err})
             if act == "item_wd":
                 if err := await do_item_wd(uid, body, out):
                     return web.json_response({"error": err})
-            if act == "upgrade" and not TON_STARS:
-                return web.json_response({"error": "Админ не задал курс TON_STARS"})
             if act == "upgrade":
                 try:
                     err = await do_upgrade(uid, u, body, client, out)
@@ -4062,6 +4181,8 @@ async def webapp_extra(request: web.Request):
             out["shop"] = [gift_card(g, v["cents"]) for g, v in sorted(GIFTS.items(), key=lambda i: i[1]["cents"])]
             out["targets"] = [await nft_card(r) for r in
                               await pool.fetch("SELECT * FROM nft_models ORDER BY gift,model LIMIT 60")]
+            out["targets"] += [{**gift_card(g, v["cents"]), "id": f"g{g}", "k": RTP} for g, v in GIFTS.items()]
+            out["targets"].sort(key=lambda t: t["cents"])
         elif act == "start" and not g:
             cnt = body.get("count")
             if cnt not in (1, 3, 5, 10):
@@ -4312,6 +4433,7 @@ async def on_startup(app: web.Application):
     await pool.execute(NFT_SQL)
     await pool.execute(FAIR_SQL)
     await pool.execute("ALTER TABLE inv ADD COLUMN IF NOT EXISTS price BIGINT")
+    await pool.execute("ALTER TABLE arena_bet ADD COLUMN IF NOT EXISTS gift TEXT")
     await pool.execute(
         "CREATE TABLE IF NOT EXISTS item_wd(id SERIAL PRIMARY KEY, uid BIGINT NOT NULL, gift TEXT NOT NULL, "
         "model TEXT NOT NULL, price BIGINT, status TEXT NOT NULL DEFAULT 'pending', "
@@ -4365,6 +4487,7 @@ def main():
     app.router.add_post("/api/g", webapp_extra)
     app.router.add_post("/api/social", webapp_social)
     app.router.add_post("/api/withdraw", webapp_withdraw)
+    app.router.add_post("/api/topup", webapp_topup)
     ANIM_DIR.mkdir(exist_ok=True)
     app.router.add_static("/anim/", ANIM_DIR)
     app.router.add_get("/checkimg/{cents}_{n}.jpg", check_image_handler)
