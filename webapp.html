@@ -62,14 +62,18 @@ nav .mid{background:#1e88ff;color:#fff;margin-top:-18px;border-radius:24px}nav .
 .an{display:inline-block;width:1.15em;height:1.15em;vertical-align:middle}
 #packs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
 .gart{aspect-ratio:1;font-size:64px}#nfts button{width:100%;margin-top:6px}
+#feed{display:flex;gap:6px;overflow-x:auto;margin:10px 0 2px;scrollbar-width:none;text-align:left}
+#feed p{flex:none;max-width:230px;margin:0;padding:6px 10px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:12px}
+#feed b,#feed span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 <header><span class="pill"><span id="ava"></span><span id="name">Игрок</span></span>
-<button id="wdopen">Вывести</button>
+<button id="animbtn"></button><button id="wdopen">Вывести</button>
 <span class="pill"><span class="usd">⭐</span><span id="bal">…</span> <button id="plus">+</button></span></header>
+<div id="feed" aria-label="Последние ставки" hidden></div>
 <main id="home"><section id="hero"><div><h1>Арена<br>подарков</h1><p>Весь банк одному, чем больше ставка, тем шире ваша зона</p><button onclick="openGame('arena')">Играть</button></div><i aria-hidden="true"><span data-e="tree">🎄</span><br><span data-e="gift">🎁</span></i></section><div id="grid"><button class="gc tall" style="--a:#7b45e0;--b:#3a1690" onclick="openGame('rocket')"><b>Ракета</b><i aria-hidden="true" data-e="rocket">🚀</i></button><button class="gc " style="--a:#2b7bff;--b:#163ba8" onclick="openGame('arena')"><b>Арена</b><i aria-hidden="true" data-e="arena">⚔️</i></button><button class="gc " style="--a:#22c074;--b:#0d7a48" onclick="openGame('upgrade')"><b>Апгрейд</b><i aria-hidden="true" data-e="upgrade">💎</i></button><button class="gc " style="--a:#22c1e0;--b:#12739f" onclick="openGame('mines')"><b>Мины</b><i aria-hidden="true" data-e="mines">💣</i></button><button class="gc wide" style="--a:#ff5a6e;--b:#b81e46" onclick="tab(4)"><b>Мини-игры</b><i aria-hidden="true"><span data-e="dice">🎲</span><span data-e="slots">🎰</span><span data-e="soccer">⚽</span><span data-e="basket">🏀</span><span data-e="darts">🎯</span><span data-e="bowl">🎳</span></i></button></div></main>
 <main id="mini" hidden><div class="title"><button class="link" onclick="tab(0)">‹ Назад</button><h2>Мини-игры</h2><span></span></div><div id="minigrid"><button class="gc " style="--a:#ffb02e;--b:#d96a0b" onclick="openGame('slots')"><b>Слоты</b><i aria-hidden="true" data-e="slots">🎰</i></button><button class="gc " style="--a:#ff5a6e;--b:#b81e46" onclick="openGame('dice')"><b>Кубик</b><i aria-hidden="true" data-e="dice">🎲</i></button><button class="gc " style="--a:#3fbf5f;--b:#17753a" onclick="openGame('soccer')"><b>Футбол</b><i aria-hidden="true" data-e="soccer">⚽</i></button><button class="gc " style="--a:#ff8a3d;--b:#c2450f" onclick="openGame('basket')"><b>Баскетбол</b><i aria-hidden="true" data-e="basket">🏀</i></button><button class="gc " style="--a:#e0489b;--b:#8f1d63" onclick="openGame('darts')"><b>Дартс</b><i aria-hidden="true" data-e="darts">🎯</i></button><button class="gc " style="--a:#2b7bff;--b:#163ba8" onclick="openGame('bowl')"><b>Боулинг</b><i aria-hidden="true" data-e="bowl">🎳</i></button></div></main>
 <main id="games" hidden>
-<div class="title"><button class="link" onclick="tab(EXTRA[game]?0:4)">‹ Назад</button><h2 id="title"></h2><button class="link" onclick="tab(1)">История</button></div>
+<div class="title"><button class="link" onclick="tab(EXTRA[game]?0:4)">‹ Назад</button><h2 id="title"></h2><span></span></div>
 <div id="tabs" hidden></div><div id="stage"></div><p id="msg" aria-live="polite"></p><div id="plist"></div>
 <div id="throws"></div><div class="card" id="upbox" hidden><div id="slots2"><button class="slot" id="us0"></button><span aria-hidden="true">›</span><button class="slot" id="us1"></button></div><div id="uplist"></div><select hidden id="upitem" aria-label="Что ставим"></select><select hidden id="uptarget" aria-label="Что хотим получить"></select></div><div id="agifts" aria-label="Чем ставим" hidden></div><div class="card"><div id="picks"></div></div>
 <div class="card"><div class="title"><span>Ставка</span><b id="stake">…</b></div><p></p><div id="chips"></div><div id="own"><input id="ownbet" inputmode="decimal" enterkeyhint="done" maxlength="8" placeholder="Своя ставка, ⭐" aria-label="Своя ставка в звёздах"><button id="ownok">ОК</button></div></div>
@@ -88,7 +92,7 @@ nav .mid{background:#1e88ff;color:#fff;margin-top:-18px;border-radius:24px}nav .
 <p id="ckmsg" aria-live="polite"></p><div id="cklist"></div></main>
 <main id="hist" hidden><h2>История</h2><div class="card" id="list">Пока пусто</div></main>
 <main id="nft" hidden><h2>Инвентарь</h2><p id="nftmsg"></p><div id="nfts"></div></main>
-<nav><button onclick="tab(1)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2"/></svg><br>История</button><button onclick="tab(5);loadTop()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 01-8 0zM8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v5M8 20h8"/></svg><br>Топ</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(6);checks({act:'list'})"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14l-3-2-3 2-2-2-3 2-2-2-3 2zM8 9h8M8 13h5"/></svg><br>Чеки</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button></nav>
+<nav><button onclick="tab(5);loadTop()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 01-8 0zM8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v5M8 20h8"/></svg><br>Топ</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(6);checks({act:'list'})"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14l-3-2-3 2-2-2-3 2-2-2-3 2zM8 9h8M8 13h5"/></svg><br>Чеки</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button></nav>
 <div id="wd" hidden><div><h2>Вывод</h2>
 <input id="sum_in" inputmode="decimal" placeholder="Сумма в звёздах">
 <input id="req" maxlength="200" placeholder="Реквизиты, например @username">
@@ -116,11 +120,19 @@ async function load(name){
     return files[name]=await new Response(s).json();
   }catch(e){return files[name]=null}
 }
+// выключатель анимаций эмодзи, выбор запоминается на устройстве
+let still=false; try{still=localStorage.getItem('noanim')==='1'}catch(e){}
+const lotties=new Map();   // контейнер -> анимация
 function play(box,data,loop){
+  // убираем анимации, которых уже нет на экране, чтобы они не грузили телефон
+  lotties.forEach((a,b)=>{if((b===box||!b.isConnected)&&(a.loop||a.isPaused)){a.destroy();lotties.delete(b)}});
   box.innerHTML='';
-  return lottie.loadAnimation({container:box,renderer:'svg',loop,autoplay:true,animationData:structuredClone(data)});
+  const a=lottie.loadAnimation({container:box,renderer:'svg',loop,autoplay:!still,animationData:structuredClone(data)});
+  if(still){a.still=true; a.goToAndStop(loop?0:a.totalFrames-1,true)}   // цикл: первый кадр, бросок: результат
+  lotties.set(box,a);
+  return a;
 }
-const done=a=>new Promise(r=>a.addEventListener('complete',r));
+const done=a=>a.still?sleep(300):new Promise(r=>a.addEventListener('complete',r));
 const layer=()=>$('stage').appendChild(document.createElement('div'));
 
 
@@ -192,7 +204,7 @@ async function sportAnim(v){
   svg(SCENE[game]()); await sleep(200); await RUN[game](v); await sleep(250);
 }
 function confetti(){
-  if(matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  if(still||matchMedia('(prefers-reduced-motion:reduce)').matches) return;
   for(let i=0;i<40;i++){const e=document.createElement('i');e.className='c';
     e.style.left=Math.random()*100+'vw';e.style.background=['#f2c14e','#d9483b','#f3efe0','#3b82d9'][i%4];
     document.body.append(e);
@@ -207,7 +219,7 @@ async function slotAnim(reels){
     play(layer(),d[0],false); play(layer(),d[1],false);
     const boxes=reels.map(()=>layer());
     boxes.forEach((b,i)=>play(b,d[2+i*2],true));
-    for(let i=0;i<3;i++){await sleep(i?400:1200); const a=play(boxes[i],d[3+i*2],false); if(i==2) await done(a)}
+    for(let i=0;i<3;i++){await sleep(still?100:i?400:1200); const a=play(boxes[i],d[3+i*2],false); if(i==2) await done(a)}
     return;
   }
   st.innerHTML='<div class="reels">'+reels.map(s=>'<div class="reel"><div class="strip">'+
@@ -250,7 +262,7 @@ const balance=r=>{total=r.total;$('bal').textContent=r.balance;$('stake').textCo
 function tab(n){
   $('home').hidden=n!=0; $('games').hidden=n!=3; $('mini').hidden=n!=4; $('hist').hidden=n!=1; $('nft').hidden=n!=2; $('top').hidden=n!=5; $('checks').hidden=n!=6;
   if(n==2) loadNft();
-  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[2,0,4,2,2,1,3][n]));
+  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[1,-1,3,1,1,0,2][n]));
 }
 function itemCard(n,label,action){
   const el=(t,x)=>{const e=document.createElement(t); if(x) e.textContent=x; return e};
@@ -649,6 +661,30 @@ $('wdsend').onclick=async()=>{
 };
 load('star').then(d=>{if(d){const e=document.querySelector('.usd');e.textContent='';play(e,d,true)}});
 $('go').onclick=go;
+let feedLast='';
+async function feed(){
+  try{
+    if(!document.hidden){
+      const r=await(await fetch('api/feed',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData})})).json();
+      const key=JSON.stringify(r.items);
+      if(key!==feedLast){ feedLast=key; $('feed').hidden=!r.items.length;
+        $('feed').replaceChildren(...r.items.map(i=>{const p=document.createElement('p'), n=document.createElement('b'), t=document.createElement('span');
+          n.textContent=i.icon+' '+i.name; t.textContent=i.text; t.title=i.text; t.style.color=i.win?'#46c46a':'#e5596e';
+          p.append(n,t); return p}));
+        $('feed').scrollLeft=0 }
+    }
+  }catch(e){}
+  setTimeout(feed,3000);
+}
+feed();
+const animLabel=()=>{const t=still?'Включить анимации':'Остановить анимации';
+  $('animbtn').textContent=still?'▶️':'⏸️'; $('animbtn').title=t; $('animbtn').setAttribute('aria-label',t)};
+$('animbtn').onclick=()=>{
+  still=!still; try{localStorage.setItem('noanim',still?'1':'0')}catch(e){}
+  lotties.forEach(a=>{if(a.loop){still?a.goToAndStop(0,true):a.play()}});   // разовые броски доигрывают сами
+  animLabel();
+};
+animLabel();
 document.querySelectorAll('[data-e]').forEach(e=>anim(e,e.dataset.e)); $('plus').onclick=()=>{$('depmsg').textContent='';$('dep').hidden=false};
 async function topup(stars,chat){
   const r=await fetch('api/topup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData,stars,chat})});

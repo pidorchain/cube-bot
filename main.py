@@ -1927,6 +1927,7 @@ def admin_kb():
         [ib("➕ Выдать валюту", "adm:give"), ib("➖ Списать валюту", "adm:take")],
         [ib("🔎 Игрок по ID", "adm:info")],
         [ib("📢 Каналы подписки", "subch:list")],
+        [ib("💎 Цены NFT", "nftp:list")],
         [ib("📨 Рассылка", "bc:new")],
         [ib("📊 Статистика", "st:show"), ib("🏆 Турнир", "st:tour")],
         [ib("🗳 Новое голосование", "poll:new"), ib("🏁 Завершить", "poll:end")],
@@ -2008,6 +2009,60 @@ async def adm_nav(c: CallbackQuery):
     ADMIN_STATE[c.from_user.id] = act
     await c.answer()
     await c.message.answer(ADMIN_HINT[act], parse_mode=None)
+
+
+# ---------- ручные цены NFT ----------
+NFT_PRICES = {}                  # (подарок, модель) -> цена в центах ⭐, задана админом
+
+
+async def load_nft_prices():
+    rows = await pool.fetch("SELECT gift,model,price FROM nft_models WHERE price IS NOT NULL")
+    NFT_PRICES.clear()
+    NFT_PRICES.update({(r["gift"], r["model"]): r["price"] for r in rows})
+
+
+async def nft_prices_kb():
+    rows = await pool.fetch("SELECT id,gift,model,price FROM nft_models ORDER BY gift,model LIMIT 60")
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [ib(f"{r['gift']} {r['model']}: {fmt(r['price']) + ' ⭐' if r['price'] else 'авто'}"[:60],
+            f"nftp:set:{r['id']}")] for r in rows]) if rows else None
+
+
+@dp.callback_query(F.data.startswith("nftp:"))
+async def nftp_nav(c: CallbackQuery):
+    uid = c.from_user.id
+    if not is_admin(uid):
+        return await c.answer()
+    ADMIN_STATE.pop(uid, None)
+    AWAIT_NICK.discard(uid)
+    CHECK_STATE.pop(uid, None)
+    await c.answer()
+    if c.data == "nftp:list":
+        kb = await nft_prices_kb()
+        return await c.message.answer(
+            "💎 Цены NFT. Выберите модель:" if kb else
+            "Моделей пока нет. Добавьте: /nftadd Подарок | Модель", reply_markup=kb, parse_mode=None)
+    r = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(c.data.split(":")[2]))
+    if not r:
+        return await c.message.answer("Модель не найдена")
+    ADMIN_STATE[uid] = f"nftprice:{r['id']}"
+    await c.message.answer(f"{r['gift']} {r['model']}\n\nОтправьте цену в ⭐, например 1500.\n"
+                           "0: вернуть автоматическую цену MarketApp.", parse_mode=None)
+
+
+async def admin_nft_price(m: Message, item_id: int):
+    text = m.text.strip().replace(",", ".")
+    if not re.fullmatch(r"\d{1,9}(\.\d{1,2})?", text):
+        return await m.answer("Отправьте число, например 1500 (0: авто)", parse_mode=None)
+    cents = round(float(text) * 100) or None
+    r = await pool.fetchrow("UPDATE nft_models SET price=$1 WHERE id=$2 RETURNING gift,model", cents, item_id)
+    ADMIN_STATE.pop(m.from_user.id, None)
+    if not r:
+        return await m.answer("Модель не найдена")
+    await load_nft_prices()
+    value = f"{fmt(cents)} ⭐" if cents else "авто (MarketApp)"
+    await m.answer(f"✅ {r['gift']} {r['model']}: {value}", parse_mode=None,
+                   reply_markup=await nft_prices_kb())
 
 
 def waiting_admin(m: Message) -> bool:
@@ -2513,6 +2568,8 @@ async def addch(m: Message, command: CommandObject):
 async def admin_input(m: Message):
     uid = m.from_user.id
     mode = ADMIN_STATE[uid]
+    if mode.startswith("nftprice:"):
+        return await admin_nft_price(m, int(mode.split(":")[1]))
     if mode == "info":
         mt = ADMIN_ID_RE.match(m.text)
         if not mt:
@@ -3078,6 +3135,34 @@ async def spin(c: CallbackQuery):
         await bot.send_message(c.message.chat.id, text)
 
 
+# ---------- лента в мини-приложении ----------
+FEED = []          # последние события; после перезапуска копится заново
+FEED_MAX = 30
+
+
+async def feed_add(uid, icon, text, win, delay=0.0):
+    """delay: не показывать, пока у игрока не доиграла анимация. Игру не ломает."""
+    try:
+        r = await pool.fetchrow("SELECT name_mode, nick, full_name FROM users WHERE id=$1", uid)
+        FEED.append({"at": time.time() + delay, "icon": icon, "name": public_name(r, "ru"),
+                     "text": text, "win": bool(win)})
+        del FEED[:-FEED_MAX]
+    except Exception:
+        logging.exception("feed_add failed")
+
+
+async def webapp_feed(request: web.Request):
+    try:
+        uid = webapp_user((await request.json())["initData"])
+    except (ValueError, KeyError, TypeError):
+        uid = None
+    if uid is None:
+        return web.json_response({"items": []})
+    now = time.time()
+    items = sorted((e for e in FEED if e["at"] <= now), key=lambda e: e["at"], reverse=True)
+    return web.json_response({"items": items[:20]})
+
+
 # ---------- прямой эфир ставок (канал) ----------
 live_queue: asyncio.Queue = asyncio.Queue(maxsize=50)
 
@@ -3098,6 +3183,8 @@ def live_push(text: str):
 
 async def live_post(uid, gkey, name, stake, won, prize=0, x=None):
     """Формируем пост о завершённой ставке. Никогда не должен ломать игру."""
+    result = f"+{fmt(prize)} ⭐ (×{x:g})" if won else f"−{fmt(stake)} ⭐"
+    await feed_add(uid, GAMES[gkey]["emoji"], f"{name}: {result}", won, 4)
     if not LIVE_CHANNEL:
         return
     try:
@@ -3379,6 +3466,7 @@ async def nft_del(m: Message, command: CommandObject):
     res = "0"
     if num.isdigit() and len(num) < 10:
         res = await pool.execute("DELETE FROM nft_models WHERE id=$1", int(num))
+        await load_nft_prices()
     await m.answer("Удалено" if res.endswith("1") else "Не найдено. Список: /nftlist")
 
 
@@ -3769,7 +3857,9 @@ async def wdi_decide(c: CallbackQuery):
 async def nft_card(r) -> dict:
     if r["gift"] == "__gift":
         return gift_card(r["model"], r["price"], r["id"])
-    price = (await nft_prices(r["gift"])).get(nft_key(r["model"]), 0)
+    price = NFT_PRICES.get((r["gift"], r["model"]))
+    if not price:
+        price = (await nft_prices(r["gift"])).get(nft_key(r["model"]), 0)
     return {"id": r["id"], "name": r["gift"], "model": r["model"], "cents": price,
             "price": fmt(price) if price else None,
             "sell": fmt(int(price * NFT_SELL_RATE)) if int(price * NFT_SELL_RATE) > 0 else None, "img": nft_url(r["gift"], r["model"], "png")}
@@ -3784,8 +3874,6 @@ async def do_upgrade(uid, u, body, client, out):
         won = ("__gift", gid, GIFTS[gid]["cents"])
         price, k, name = won[2], RTP, gift_card(gid, won[2])["name"]
     else:                                      # NFT-модель
-        if not TON_STARS:
-            return "Админ не задал курс TON_STARS"
         t = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(target))
         if not t:
             return "Предмет не найден"
@@ -3810,6 +3898,10 @@ async def do_upgrade(uid, u, body, client, out):
     roll = int(fair_hex(seed, client, 0)[:13], 16) / 2 ** 52
     if roll < chance:
         await pool.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)", uid, *won)
+    source = (await nft_card(own)) if own else None
+    source = f"{source['name']} {source['model']}".strip() if source else f"{fmt(value)} ⭐"
+    await feed_add(uid, "⬆️", f"{source} → {name} ({chance * 100:.1f}%): "
+                   + ("получил" if roll < chance else "не вышло"), roll < chance, 4)
     out["up"] = {"win": roll < chance, "roll": roll, "chance": chance, "name": name}
     out["fair"] = {"kind": "upgrade", "seed": seed, "hash": sha(seed), "client": client, "chance": chance}
 
@@ -3860,6 +3952,8 @@ async def arena_resolve():
         for b in gifts:
             await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,'__gift',$2,$3)",
                                bets[win]["uid"], b["gift"], b["bet"])
+    chance = bets[win]["bet"] / pot * 100
+    await feed_add(bets[win]["uid"], "⚔️", f"забрал банк {fmt(prize)} ⭐ (шанс {chance:.1f}%)", True, 7)
 
 
 async def arena_loop():
@@ -3958,10 +4052,13 @@ async def rocket_pay(b, x):
     """Выплата одной ставки; повторно не платит."""
     prize = min(int(b["bet"] * x), b["bet"] + MAX_WIN_C)
     async with pool.acquire() as conn, conn.transaction():
-        if await conn.fetchval("UPDATE rocket_bet SET x=$1, win=$2 WHERE id=$3 AND x IS NULL RETURNING 1",
-                               x, prize, b["id"]):
+        paid = await conn.fetchval("UPDATE rocket_bet SET x=$1, win=$2 WHERE id=$3 AND x IS NULL RETURNING 1",
+                                   x, prize, b["id"])
+        if paid:
             await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", prize, b["uid"])
             await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'win',$2)", b["uid"], prize)
+    if paid:
+        await feed_add(b["uid"], "🚀", f"+{fmt(prize)} ⭐ (×{x:g})", True)
 
 
 async def rocket_resolve():
@@ -3978,6 +4075,24 @@ async def rocket_resolve():
             if b["x"] is None:
                 await rocket_pay(b, MAX_MULT)
     await pool.execute("UPDATE rocket_round SET ended=$1 WHERE id=$2", time.time(), r["id"])
+    if crash <= MAX_MULT:
+        for b in bets:
+            if b["x"] is None:
+                await feed_add(b["uid"], "🚀", f"−{fmt(b['bet'])} ⭐ (взрыв ×{crash:g})", False)
+
+
+async def rocket_next():
+    """Вызывать под ROCKET_LOCK. Открывает новый раунд после паузы, даже если никто не смотрит."""
+    r = await rocket_current()
+    if r and not (r["ended"] and time.time() - r["ended"] >= ROCKET_PAUSE):
+        return r
+    await pool.execute("INSERT INTO rocket_round(seed,t0) VALUES($1,$2)",
+                       secrets.token_hex(32), time.time() + ROCKET_WAIT)
+    r = await rocket_current()
+    # пустые старые раунды не копим
+    await pool.execute("DELETE FROM rocket_round WHERE id < $1 AND NOT EXISTS "
+                       "(SELECT 1 FROM rocket_bet WHERE round = rocket_round.id)", r["id"] - 100)
+    return r
 
 
 async def rocket_loop():
@@ -3988,6 +4103,7 @@ async def rocket_loop():
         try:
             async with ROCKET_LOCK:
                 await rocket_resolve()
+                await rocket_next()
         except Exception as e:
             logging.warning("ракета: %r", e)
         await asyncio.sleep(1)
@@ -3996,11 +4112,7 @@ async def rocket_loop():
 async def do_rocket(uid, u, act, body, client, out):
     async with ROCKET_LOCK:
         await rocket_resolve()
-        r = await rocket_current()
-        if not r or (r["ended"] and time.time() - r["ended"] >= ROCKET_PAUSE):
-            await pool.execute("INSERT INTO rocket_round(seed,t0) VALUES($1,$2)",
-                               secrets.token_hex(32), time.time() + ROCKET_WAIT)
-            r = await rocket_current()
+        r = await rocket_next()
         bets = await rocket_bets(r["id"])
         me = next((b for b in bets if b["uid"] == uid), None)
         t = time.time() - r["t0"]
@@ -4150,6 +4262,7 @@ async def webapp_extra(request: web.Request):
             prize = min(int(g["bet"] * win_x), g["bet"] + MAX_WIN_C)
             if prize:
                 await add_balance(uid, prize, "win")
+            await feed_add(uid, "💣", f"+{fmt(prize)} ⭐ (×{win_x:g})" if prize else f"−{fmt(g['bet'])} ⭐", prize)
             out.update(over=True, win=fmt(prize) if prize else None, bet=fmt(g["bet"]),
                        mines=mine_cells(g["seed"], g["client"], g["cnt"]), opened=list(g["opened"]),
                        fair={"kind": "mines", "seed": g["seed"], "hash": sha(g["seed"]),
@@ -4431,6 +4544,8 @@ async def on_startup(app: web.Application):
                                      statement_cache_size=0)
     await pool.execute(SCHEMA)
     await pool.execute(NFT_SQL)
+    await pool.execute("ALTER TABLE nft_models ADD COLUMN IF NOT EXISTS price BIGINT")
+    await load_nft_prices()
     await pool.execute(FAIR_SQL)
     await pool.execute("ALTER TABLE inv ADD COLUMN IF NOT EXISTS price BIGINT")
     await pool.execute("ALTER TABLE arena_bet ADD COLUMN IF NOT EXISTS gift TEXT")
@@ -4483,6 +4598,7 @@ def main():
     app.router.add_get("/app", lambda r: web.FileResponse(
         Path(__file__).with_name("webapp.html"), headers={"Cache-Control": "no-store"}))
     app.router.add_post("/api/play", webapp_play)
+    app.router.add_post("/api/feed", webapp_feed)
     app.router.add_get("/api/nft", webapp_nft)
     app.router.add_post("/api/g", webapp_extra)
     app.router.add_post("/api/social", webapp_social)
