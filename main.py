@@ -1649,13 +1649,25 @@ async def send_stars(r, sent: list):
         sent.append(g["star_count"])
 
 
+def match_gift(r, gifts: list) -> str:
+    """id подарка на форке: тот же id, а если его нет, то тот же эмодзи и та же цена."""
+    for g in gifts:
+        if str(g["id"]) == r["model"]:
+            return str(g["id"])
+    emoji = GIFTS.get(r["model"], {}).get("emoji")
+    for g in gifts:
+        if (emoji and r["price"] == g["star_count"] * 100 and not g.get("total_count")
+                and g.get("sticker", {}).get("emoji", "").rstrip("\ufe0f") == emoji.rstrip("\ufe0f")):
+            return str(g["id"])
+    have = ", ".join(f"{g.get('sticker', {}).get('emoji', '?')} {g['star_count']}⭐" for g in gifts[:30])
+    raise Manual(f"на форке нет такого подарка. Есть: {have or 'ничего'}")
+
+
 async def send_item(r, sent: list):
     if r["price"] and r["price"] > AUTO_WD_MAX * 100:
         raise Manual("предмет дороже лимита AUTO_WD_MAX")
     if r["gift"] == "__gift":
-        if r["model"] not in {str(g["id"]) for g in await fork_gifts()}:
-            raise Manual("на форке нет подарка с таким id")
-        await raw_api("sendGift", user_id=r["uid"], gift_id=r["model"])
+        await raw_api("sendGift", user_id=r["uid"], gift_id=match_gift(r, await fork_gifts()))
         return
     conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
     if not conn_id:
