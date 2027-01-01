@@ -1668,22 +1668,29 @@ async def send_item(r, sent: list):
     conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
     if not conn_id:
         raise Manual("аккаунт с NFT не подключён к боту")
-    offset = ""
+    offset, found = "", []
     while True:
         page = await raw_api("getBusinessAccountGifts", business_connection_id=conn_id,
                              offset=offset, limit=100)
-        for g in page["gifts"]:
-            u = g.get("gift", {})
-            if (g.get("type") == "unique" and g.get("can_be_transferred")
-                    and nft_key(u.get("base_name", "")) == nft_key(r["gift"])
-                    and nft_key(u.get("model", {}).get("name", "")) == nft_key(r["model"])):
-                extra = {"star_count": g["transfer_star_count"]} if g.get("transfer_star_count") else {}
-                await raw_api("transferGift", business_connection_id=conn_id,
-                              owned_gift_id=g["owned_gift_id"], new_owner_chat_id=r["uid"], **extra)
-                return
+        found += [g for g in page["gifts"]
+                  if g.get("type") == "unique" and g.get("can_be_transferred")
+                  and nft_key(g.get("gift", {}).get("base_name", "")) == nft_key(r["gift"])]
         offset = page.get("next_offset")
         if not offset:
-            raise Manual("на аккаунте нет такого NFT, доступного для передачи")
+            break
+    if not found:
+        raise Manual("на аккаунте нет такого NFT, доступного для передачи")
+    # та же модель, а если её нет, самая дешёвая из этой коллекции
+    prices = await nft_prices(r["gift"])
+
+    def order(g):
+        model = nft_key(g["gift"].get("model", {}).get("name", ""))
+        return model != nft_key(r["model"]), prices.get(model, float("inf"))
+
+    g = min(found, key=order)
+    extra = {"star_count": g["transfer_star_count"]} if g.get("transfer_star_count") else {}
+    await raw_api("transferGift", business_connection_id=conn_id,
+                  owned_gift_id=g["owned_gift_id"], new_owner_chat_id=r["uid"], **extra)
 
 
 async def auto_deliver(table, r, send, card, kb, uid):
