@@ -321,6 +321,11 @@ function tab(n){
   if(n==2) loadNft();
   document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[2,-1,1,2,2,3,0][n]));
 }
+// анимированный стикер вместо эмодзи; крутится, только пока виден на экране
+const stickerIO=new IntersectionObserver(list=>list.forEach(e=>{const a=lotties.get(e.target); if(a) e.isIntersecting&&!still?a.play():a.pause()}));
+function sticker(el,name){
+  load(name).then(d=>{ if(!d||!el.isConnected) return; el.textContent=''; el.classList.add('an'); play(el,d,true); stickerIO.observe(el) });
+}
 function itemCard(n,label,action){
   const el=(t,x)=>{const e=document.createElement(t); if(x) e.textContent=x; return e};
   const c=el('div'), art=el(n.img?'img':'div'); c.className='card';
@@ -456,7 +461,7 @@ const rkOn=gen=>gen==rkGen&&game=='rocket';
 function rkArt(){ const im=new Image(); im.src='assets/rocket-ship-BTm9AHuk.webp'; im.alt=''; $('rk').replaceChildren(im) }
 function rocketStart(){
   const gen=++rkGen; rkData=null; rkSending=false;
-  $('stage').innerHTML='<div><div id="rx"></div><div id="rk">🚀</div></div>'; rkArt();
+  $('stage').innerHTML='<div class="sky"><i class="st"></i><i class="me"></i><i class="me m2"></i><i class="cl a"></i><i class="cl b"></i><i class="cl c"></i><div id="rx"></div><div id="rk">🚀</div></div>'; rkArt();
   const poll=async()=>{ if(!rkOn(gen)) return; if(!$('games').hidden) await rocketSync('rstate',gen); setTimeout(poll,700) };
   const draw=()=>{ if(!rkOn(gen)) return; rocketDraw(); requestAnimationFrame(draw) };
   poll(); draw();
@@ -473,12 +478,23 @@ async function rocketSync(a,gen){
     if(!rkData||rkData.id!=d.id){ $('msg').textContent=''; $('rk').textContent=''; rkArt() }
     if(d.phase=='end'&&rkData?.phase!='end') $('rk').replaceChildren(em('boom'));
     rkData=d; rkLaunch=performance.now()-d.t*1000;
-    $('plist').replaceChildren(...d.players.map(p=>{const e=document.createElement('p');
-      e.textContent=p.name+(p.you?' (вы)':'')+': '+p.bet+' ⭐'+(p.x?', ×'+p.x.toFixed(2)+' = '+p.win+' ⭐':d.phase=='end'?', сгорела':'');
-      e.style.color=p.x?'#46c46a':d.phase=='end'?'#e5596e':'#fff'; return e}));
+    rkBets(d);
     if(d.phase=='end'&&rkRecorded!=d.id){ rkRecorded=d.id;
       if(me) done_({win:me.win,bet:me.bet,fair:d.fair}); else verify(d.fair) }
   }catch(e){ if(rkOn(gen)) $('msg').textContent='Нет связи' }
+}
+function rkBets(d){
+  const el=(tag,cls,text)=>{const e=document.createElement(tag); e.className=cls; if(text!=null) e.textContent=text; return e};
+  const rows=d.players.map(p=>{
+    const st=p.x?'won':d.phase=='end'?'lost':'wait';
+    const row=el('div','bet '+st+(p.you?' you':'')), who=el('div','who'), res=el('div','res');
+    const av=el('span','av',(Array.from(p.name||'')[0]||'?').toUpperCase());
+    av.style.background=`hsl(${[...p.name||''].reduce((h,c)=>h*31+c.codePointAt(0)>>>0,7)%360} 60% 48%)`;
+    who.append(el('b','',p.name+(p.you?' (вы)':'')),el('small','','Ставка '+p.bet+' ⭐'));
+    res.append(el('b','',p.x?'+'+p.win+' ⭐':st=='lost'?'Сгорела':'В игре'));
+    if(p.x) res.append(el('small','','×'+p.x.toFixed(2)));
+    row.append(av,who,res); return row});
+  $('plist').replaceChildren(...rows.length?rows:[el('p','none','Пока никто не поставил')]);
 }
 function rocketNow(){
   const d=rkData, t=(performance.now()-rkLaunch)/1000;
@@ -494,13 +510,12 @@ function rocketDraw(){
     text=me?'Ставка принята: '+me.bet+' ⭐':'Поставить '+total+' ⭐'; off=!!me;
   }else if(phase=='fly'){
     const x=Math.min(d.max,Math.floor(Math.exp(d.k*t)*100)/100).toFixed(2);
-    title='×'+x; h=Math.min(150,t*12);
+    title='×'+x;
     if(me&&!me.x){text='Забрать ×'+x; off=false} else text=me?'Забрали ×'+me.x.toFixed(2):'Ставки закрыты';
   }else{
     title=d.crash>d.max?'Потолок ×'+d.max:'Взрыв ×'+d.crash.toFixed(2); text='Следующий раунд скоро';
-    h=Math.min(150,Math.log(Math.min(d.crash,d.max))/d.k*12);
   }
-  $('rx').textContent=title; $('rx').style.fontSize=phase=='bet'?'28px':''; $('rk').style.transform=`translateY(${-h}px)`;
+  $('rx').textContent=title; $('rx').style.fontSize=phase=='bet'?'28px':''; $('stage').firstChild.dataset.p=phase; document.body.classList.toggle('noanim',still);
   btn.textContent=text; btn.disabled=off||rkSending||busy;
 }
 async function rocketPress(){
@@ -554,7 +569,8 @@ function paintGifts(){
   $('agifts').hidden=!agifts.length;
   if(key==agKey) return; agKey=key;     // не перерисовываем каждую секунду
   $('agifts').replaceChildren(...[null,...agifts].map(g=>{
-    const b=document.createElement('button'); b.textContent=g?g.emoji+' '+g.price+' ⭐':'⭐ Звёзды';
+    const b=document.createElement('button'); const art=document.createElement('i'); art.textContent=g?g.emoji:'⭐';
+    b.append(art,' '+(g?g.price+' ⭐':'Звёзды')); queueMicrotask(()=>sticker(art,g?g.anim:'star'));
     b.className=(g?g.id:null)===agift?'on':''; b.disabled=waiting;
     b.onclick=()=>{agift=g?g.id:null; paintGifts(); $('go').textContent=arenaGo()}; return b;
   }));
@@ -597,8 +613,9 @@ let upSide=1;
 function upTile(cls,n,name,price){
   const el=(t,x)=>{const e=document.createElement(t); if(x) e.textContent=x; return e};
   const c=el('button'), art=el(n?.img?'img':'i',n?.img?'':n?n.emoji||'🎁':'⭐'); c.className=cls;
+  if(!n?.img) queueMicrotask(()=>sticker(art,n?n.anim:'star'));
   if(n?.img){art.src=n.img; art.alt=''}
-  c.append(art,el('b',name||(n?n.name+' '+n.model:'Звёзды')),el('small',price||(n?n.price+' ⭐':'')));
+  c.append(art,el('b',name||(n?n.gift?'Подарок':n.name+' '+n.model:'Звёзды')),el('small',price||(n?n.price+' ⭐':'')));
   return c;
 }
 function paint(){
@@ -722,6 +739,12 @@ $('go').onclick=go;
 const goText=()=>{if(game=='slots') $('go').textContent='Крутить за '+$('stake').textContent};
 new MutationObserver(goText).observe($('stake'),{childList:true,characterData:true,subtree:true});
 let feedLast='';
+const FEED_ART={'🚀':'e_rocket','⚔️':'e_arena','💣':'e_mines','⬆️':'e_upgrade','🎲':'e_dice','⚽':'e_soccer','🏀':'e_basket','🎯':'e_darts','🎳':'e_bowl','🎰':'e_slots','⭐':'star'};
+function feedArt(c){
+  const e=document.createElement('i'); e.textContent=c; e.style.fontStyle='normal';
+  if(FEED_ART[c]) queueMicrotask(()=>sticker(e,FEED_ART[c]));
+  return e;
+}
 async function feed(){
   try{
     if(!document.hidden){
@@ -729,7 +752,8 @@ async function feed(){
       const key=JSON.stringify(r.items);
       if(key!==feedLast){ feedLast=key; $('feed').hidden=!r.items.length;
         $('feed').replaceChildren(...r.items.map(i=>{const p=document.createElement('p'), n=document.createElement('b'), t=document.createElement('span');
-          n.textContent=i.icon+' '+i.name; t.textContent=i.text; t.title=i.text; t.style.color=i.win?'#46c46a':'#e5596e';
+          n.append(feedArt(i.icon),' '+i.name);
+          i.text.split('⭐').forEach((part,k)=>{if(k) t.append(feedArt('⭐')); t.append(part)}); t.title=i.text; t.style.color=i.win?'#46c46a':'#e5596e';
           p.append(n,t); return p}));
         $('feed').scrollLeft=0 }
     }
@@ -737,8 +761,9 @@ async function feed(){
   setTimeout(feed,3000);
 }
 feed();
+document.head.insertAdjacentHTML('beforeend','<style>#animbtn{width:30px;height:30px;min-height:0;padding:0;border:0;background:none;line-height:0;flex:none}</style>');
 const animLabel=()=>{const t=still?'Включить анимации':'Остановить анимации';
-  $('animbtn').textContent=still?'▶️':'⏸️'; $('animbtn').title=t; $('animbtn').setAttribute('aria-label',t)};
+  $('animbtn').innerHTML=still?'<svg viewBox="0 0 30 30" width="30" height="30" aria-hidden="true"><circle cx="15" cy="15" r="15" fill="#ffb020" fill-opacity=".2"/><path fill="#ffc233" stroke="#ffc233" stroke-width="2.4" stroke-linejoin="round" d="M12 9.8l8.6 5.2-8.6 5.2z"/></svg>':'<svg viewBox="0 0 30 30" width="30" height="30" aria-hidden="true"><circle cx="15" cy="15" r="15" fill="#ffb020" fill-opacity=".2"/><path fill="#ffc233" d="M9.6 10.1a2 1.6 0 0 1 4 0v9.8a2 1.6 0 0 1-4 0zM16.4 10.1a2 1.6 0 0 1 4 0v9.8a2 1.6 0 0 1-4 0z"/></svg>'; $('animbtn').title=t; $('animbtn').setAttribute('aria-label',t)};
 $('animbtn').onclick=()=>{
   still=!still; try{localStorage.setItem('noanim',still?'1':'0')}catch(e){}
   lotties.forEach(a=>{if(a.loop){still?a.goToAndStop(0,true):a.play()}});   // разовые броски доигрывают сами
@@ -1022,3 +1047,55 @@ body:has(#home:not([hidden])) header{max-width:none;width:auto}
 #home .gtiles{position:relative;z-index:1;width:34vw;margin:0 0 0 auto;gap:1.2vw}
 }
 </style>
+<style>
+/* Полёт ракетки */
+body.s-rocket:has(#games:not([hidden])) #stage{background:linear-gradient(#1b1260,#3519a0 50%,#7a3ddc)!important;overflow:hidden}
+.sky{position:absolute;inset:0;overflow:hidden;border-radius:inherit}
+.sky i{position:absolute;pointer-events:none}
+.sky .st{inset:-202px 0 0;background:radial-gradient(circle,#fff9 1px,#0000 2px) 10px 20px/97px 101px,radial-gradient(circle,#fff6 1px,#0000 2px) 50px 70px/71px 101px}
+.sky .me{width:2px;height:34px;left:84%;top:16%;border-radius:2px;background:linear-gradient(#0000,#fff);rotate:32deg;opacity:0}
+.sky .m2{left:62%;top:52%}
+.sky .cl{background:center/contain no-repeat url(assets/cloud-2-CqDB0wHQ.webp);aspect-ratio:2}
+.sky .a{width:38%;left:56%;bottom:-2%;background-image:url(assets/cloud-1-CPbBL6cv.webp);aspect-ratio:2.5}
+.sky .b{width:18%;left:70%;top:36%;opacity:.85}
+.sky .c{width:20%;left:-8%;bottom:2%}
+.sky[data-p=bet]::after{content:"";position:absolute;inset:auto 0 0;aspect-ratio:1120/746;background:url(assets/rocket-back-u0rZ5bb0.webp) bottom/100% no-repeat}
+body.s-rocket #games .sky #rk{left:33%;width:34%;bottom:6%;z-index:2;transition:bottom .8s ease}
+body.s-rocket #games .sky[data-p=fly] #rk{bottom:19%}
+.sky #rk>img{display:block;width:100%;position:relative}
+.sky[data-p=fly] #rk::before{content:"";position:absolute;width:9%;height:90%;left:12%;top:80%;transform-origin:top;rotate:34deg;border-radius:99px;background:linear-gradient(#ffd45a,#ff7a4599 45%,#0000)}
+.sky[data-p=fly] #rk::after{content:"";position:absolute;width:30%;aspect-ratio:1;left:2%;bottom:2%;border-radius:50%;background:radial-gradient(#fff3a0,#ff9a2b99 40%,#0000 70%)}
+.sky #rx{z-index:3;text-shadow:0 4px 18px #0007;font-variant-numeric:tabular-nums}
+.sky[data-p=end] #rx{color:#ff7d8e}
+.sky[data-p=fly] .st{animation:stars 4s linear infinite}
+.sky[data-p=fly] .cl{animation:drift 7s linear infinite}
+.sky[data-p=fly] .b{animation-duration:11s;animation-delay:-5s}
+.sky[data-p=fly] .c{animation-delay:-3s}
+.sky[data-p=fly] .me{animation:meteor 2.6s linear infinite}
+.sky[data-p=fly] .m2{animation-delay:1.3s}
+.sky[data-p=fly] #rk>img{animation:bob 1.2s ease-in-out infinite alternate}
+.sky[data-p=fly] #rk::after{animation:flame .18s ease-in-out infinite alternate}
+@keyframes stars{to{translate:0 202px}}
+@keyframes drift{from{translate:60% -160px}to{translate:-90% 220px}}
+@keyframes meteor{0%{translate:40px -60px;opacity:0}15%{opacity:1}50%,100%{translate:-70px 110px;opacity:0}}
+@keyframes bob{from{translate:-2px 4px;rotate:-2deg}to{translate:2px -6px;rotate:2deg}}
+@keyframes flame{to{scale:1.25;opacity:.75}}
+body.noanim .sky *,body.noanim .sky *::after{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce){.sky *,.sky *::after{animation:none!important}}
+/* Карточки ставок */
+#plist .bet{display:flex;align-items:center;gap:12px;margin:8px 0;padding:10px 14px;border-radius:20px;background:#161e31;border:1px solid #ffffff12;text-align:left}
+#plist .bet.you{border-color:#1b84ff}
+#plist .won{background:linear-gradient(90deg,#161e31 45%,#153a2e)}
+#plist .lost{background:linear-gradient(90deg,#161e31 45%,#3a1a28)}
+#plist .av{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700}
+#plist .who{flex:1;min-width:0;overflow-wrap:anywhere}
+#plist b{display:block;color:#fff;font-size:15px}
+#plist small{color:#8c9abb;font-size:12px}
+#plist .res{text-align:right}
+#plist .wait .res b{color:#6db1ff}#plist .won .res b{color:#35d07f}#plist .lost .res b{color:#ff7d8e}
+#plist .none{color:#8c9abb;text-align:left;font-weight:600}
+.pick>i,.slot>i{font-style:normal;flex:none}
+.pick>i.an{width:64px;height:64px}.slot>i.an{width:52px;height:52px}
+#agifts i{font-style:normal}#agifts i.an{width:28px;height:28px}
+</style>
+
