@@ -4,6 +4,7 @@ import html
 import hashlib
 import io
 import logging
+import math
 import os
 import re
 import secrets
@@ -74,8 +75,8 @@ if LIVE_CHANNEL.lstrip("-").isdigit():
     LIVE_CHANNEL = int(LIVE_CHANNEL)
 LIVE_URL = os.environ.get("LIVE_URL", "").strip()
 # Лимиты под размер банка (в центах). Меняются переменными окружения на Render.
-MAX_WIN_C = int(os.environ.get("MAX_WIN_C", "100000"))    # макс. чистый выигрыш за ставку (2 $)
-MIN_WD_C = int(os.environ.get("MIN_WD_C", "100"))      # минимальный вывод (1 $)
+MAX_WIN_C = int(os.environ.get("MAX_WIN_C", "5000000"))  # макс. чистый выигрыш: 50000 ⭐
+MIN_WD_C = int(os.environ.get("MIN_WD_C", "5000"))       # минимальный вывод: 50 ⭐
 # Обязательная подписка: REQUIRED_CHANNEL — @username или -100..., бот должен быть админом канала.
 # SUB_URL — ссылка для кнопки «Подписаться» (для @username подставится сама).
 REQUIRED_CHANNEL = os.environ.get("REQUIRED_CHANNEL", "").strip()
@@ -87,24 +88,25 @@ SUB_URL = os.environ.get("SUB_URL", "").strip() or (
 MIN_DEP, MAX_DEP = 0.1, 1000          # пополнение в долларах
 DEP_AMOUNTS = (0.1, 1, 5, 10, 25, 50)
 # Пополнение Telegram Stars (XTR): курс 50 ⭐ = 1 $ -> 1 ⭐ = 2 цента. Меняется переменной STAR_C.
-STAR_C = int(os.environ.get("STAR_C", "2"))
+STAR_C = 100                  # внутренних единиц в 1 ⭐
+OLD_STAR_C = int(os.environ.get("STAR_C", "2"))   # старый курс (центов за ⭐), только для пересчёта
 STAR_PACKS = (5, 50, 100, 250, 500, 1250)
-STAR_MAX = min(10000, max(1, MAX_DEP * 100 // STAR_C))   # потолок за один счёт (в звёздах)
+STAR_MAX = 10000              # потолок за один счёт (в звёздах)
 
 # Рейкбек: оценочная прибыль казино = 5% оборота, игроку возвращается 15% от неё
 # (как в видео: оборот 11.59 $ -> доступно 0.09 $). Копится в 1/10000 цента.
 EDGE_EST, RB_PCT = 0.05, 0.15
 RB_UNITS_PER_CENT = round(EDGE_EST * RB_PCT * 10000)      # 75 на каждый цент ставки
 RB_UNIT = 10000
-CHECK_MIN_C, CHECK_MAX_C, CHECK_MAX_N = 10, 100_000, 1000   # центы за активацию, макс. активаций
+CHECK_MIN_C, CHECK_MAX_C, CHECK_MAX_N = 500, 5_000_000, 1000
 REF_PCT = 0.50                    # доля реферера от оценочной прибыли казино
 REF_UNITS_PER_CENT = round(EDGE_EST * REF_PCT * 10000)    # 250 на каждый цент ставки
 
 RTP = 0.96          # возврат игрокам; 1 - RTP = преимущество заведения
 MAX_MULT = float(os.environ.get("MAX_MULT", "20"))   # потолок множителя выигрыша (xN)
 COMMISSION = 0.15   # комиссия с каждого выигрыша (от суммы выплаты)
-MIN_BET_C = 10                                          # 0.10 $
-MAX_BET_C = int(os.environ.get("MAX_BET_C", "10000"))   # макс. ставка, по умолчанию 10 $
+MIN_BET_C = 100                                         # 1 ⭐
+MAX_BET_C = int(os.environ.get("MAX_BET_C", "50000"))  # макс. ставка: 500 ⭐
 
 # Адрес Bot API. Звёзды включаются только на этом тестовом сервере.
 TEST_API = "https://31.76.29.36:8081"
@@ -127,27 +129,27 @@ TXT = {
         "earn": "Заработать на чате", "vip": "VIP клуб",
         "profile": "Профиль",
         "profile_text": "👤 Имя: {name}\n🆔 Ваш ID: <code>{id}</code>\n🕒 Регистрация: {reg}\n\n"
-                        "💰 Баланс: {bal} $\n📊 Оборот: {turn} $\n🎁 Бонусов выдано: {bonus} $\n\n"
+                        "💰 Баланс: {bal} ⭐\n📊 Оборот: {turn} ⭐\n🎁 Бонусов выдано: {bonus} ⭐\n\n"
                         "🧪 Demo",
         "vip_home": "Ранг - {icon} {name}\n\nВаш VIP прогресс - {pct}%\n{bar}\n\n"
                     "{icon} {name} → {nicon} {nname}\n\n"
-                    "📊 Оборот: {turn} $\n🔼 До след. ранга: {left} $",
-        "vip_max": "Ранг - {icon} {name}\n\nВы достигли максимального ранга!\n\n📊 Оборот: {turn} $",
-        "vip_card": "Ранг - {icon} {name}\n\n📊 Необходимый оборот: {need} $\n\n"
-                    "✅ Рейкбек\n✅ Награда до {reward}$\n✅ Релоад на {reload} дн.\n"
+                    "📊 Оборот: {turn} ⭐\n🔼 До след. ранга: {left} ⭐",
+        "vip_max": "Ранг - {icon} {name}\n\nВы достигли максимального ранга!\n\n📊 Оборот: {turn} ⭐",
+        "vip_card": "Ранг - {icon} {name}\n\n📊 Необходимый оборот: {need} ⭐\n\n"
+                    "✅ Рейкбек\n✅ Награда до {reward} ⭐\n✅ Релоад на {reload} дн.\n"
                     "✅ Еженедельный бонус\n{monthly} Ежемесячный бонус",
         "rb_btn": "Рейкбек", "reload_btn": "Релоад", "weekly_btn": "Еженедельный",
         "monthly_btn": "Ежемесячный", "more_btn": "Подробнее",
         "locked": "Этот бонус открывается на ранге — {rank}",
         "rb_text": "💸 Рейкбек — бонус, который моментально возвращает часть ставки игроку.\n\n"
-                   "💵 Доступно: {a} $",
-        "rb_claim": "Забрать {a}$", "rb_none": "Пока нечего забирать",
-        "rb_got": "✅ Получено {a} $",
+                   "💵 Доступно: {a} ⭐",
+        "rb_claim": "Забрать {a} ⭐", "rb_none": "Пока нечего забирать",
+        "rb_got": "✅ Получено {a} ⭐",
         "vip_more": "💰 Возвращай 40% с каждой ставки от оборота в виде бонусов!\n\n"
                     "Рейкбек - 15%\nРелоад за ранг - 10%\nНаграда за ранг - 5%\n"
                     "Еженедельный бонус - 7%\nЕжемесячный бонус - 3%\n\n"
-                    "<b>Пример:</b> <i>игрок сделал 100$ оборота, комиссия за выигрыш 5%, "
-                    "казино заработало 5$. От этой прибыли бонусами вернётся 2$ (40%)</i>",
+                    "<b>Пример:</b> <i>игрок сделал 100 ⭐ оборота, комиссия за выигрыш 5%, "
+                    "казино заработало 5 ⭐. От этой прибыли бонусами вернётся 2 ⭐ (40%)</i>",
         "k_rakeback": "Рейкбек", "k_refbonus": "Реф. доход",
         "k_take": "Списание", "k_check_out": "Создан чек", "k_check_in": "Чек", "k_check_back": "Возврат чека",
         "checks_text": "🧾 Создайте чек или мульти-чек для мгновенной отправки средств "
@@ -155,24 +157,24 @@ TXT = {
                        "🔗 В каждый чек прошита реф. ссылка, при активации новым игроком "
                        "он станет вашим рефералом.",
         "ck_create": "Создать чек", "ck_chat": "Создать из чата", "ck_mine": "Мои чеки",
-        "ck_ask_amount": "🧾 Отправьте сумму одной активации (от {lo} до {hi} $), например: 5",
-        "ck_ask_count": "💵 {a} $ за активацию.\n\nСколько активаций? Выберите или отправьте "
+        "ck_ask_amount": "🧾 Отправьте сумму одной активации (от {lo} до {hi} ⭐), например: 5",
+        "ck_ask_count": "💵 {a} ⭐ за активацию.\n\nСколько активаций? Выберите или отправьте "
                         "число (1–{mx}). 1 — обычный чек, больше — мульти-чек.",
         "ck_bad": "Некорректное значение, попробуйте ещё раз",
         "ck_cancel": "Отмена",
-        "ck_done": "✅ Чек создан!\n\n💵 {a} $ × {n} = {tot} $\n\n🔗 Ссылка:\n<code>{link}</code>",
-        "ck_view": "🧾 Чек\n\n💵 {a} $ × {n} = {tot} $\n✅ Активировано: {u}/{n}\n"
+        "ck_done": "✅ Чек создан!\n\n💵 {a} ⭐ × {n} = {tot} ⭐\n\n🔗 Ссылка:\n<code>{link}</code>",
+        "ck_view": "🧾 Чек\n\n💵 {a} ⭐ × {n} = {tot} ⭐\n✅ Активировано: {u}/{n}\n"
                    "📌 Статус: {st}\n\n🔗 Ссылка:\n<code>{link}</code>",
         "ck_st_active": "активен", "ck_st_done": "использован", "ck_st_revoked": "отозван",
         "ck_share": "Поделиться", "ck_revoke": "Отозвать чек",
-        "ck_revoked": "✅ Чек отозван, возвращено {a} $",
+        "ck_revoked": "✅ Чек отозван, возвращено {a} ⭐",
         "ck_list_empty": "У вас пока нет чеков", "ck_list_title": "🧾 Ваши чеки",
-        "ck_ok": "✅ Чек активирован! +{a} $\n👛 Баланс: {bal} $",
+        "ck_ok": "✅ Чек активирован! +{a} ⭐\n👛 Баланс: {bal} ⭐",
         "ck_used": "Вы уже активировали этот чек", "ck_gone": "Чек недействителен или закончился",
         "ck_own": "Нельзя активировать свой чек",
         "ck_creator_note": "🧾 Ваш чек активирован ({u}/{n}).",
-        "ck_msg": "🧾 Чек на {a} $ на игровой баланс. Нажмите кнопку, чтобы получить.",
-        "ck_get": "Получить {a} $", "ck_inline_none": "Нет активных чеков — создайте в боте",
+        "ck_msg": "🧾 Чек на {a} ⭐ на игровой баланс. Нажмите кнопку, чтобы получить.",
+        "ck_get": "Получить {a} ⭐", "ck_inline_none": "Нет активных чеков — создайте в боте",
         "top_choose": "🏆 Выберите категорию топа",
         "top_players": "Топ игроков", "top_chats": "Топ чатов",
         "p_all": "За всё время", "p_today": "За сегодня", "p_yday": "Вчера",
@@ -181,20 +183,20 @@ TXT = {
         "pt_week": "неделю", "pt_month": "месяц",
         "top_title": "⭐ Топ игроков по обороту за «{p}»",
         "top_upd": "Обновление каждые 5 мин. UTC+0",
-        "top_you": "👤 Ваш оборот: {t} $, место в топе: {n}",
+        "top_you": "👤 Ваш оборот: {t} ⭐, место в топе: {n}",
         "top_empty": "Пока никого нет", "top_anon": "Аноним",
         "ref_text": "🤝 Зарабатывайте 50% с каждой ставки от прибыли казино!\n\n"
                     "🔗 Ваша реф. ссылка:\n<code>{link}</code>\n\n"
-                    "👥 Приглашено: {n}\n💰 Общий доход: {total} $\n💵 Доступно: {avail} $",
+                    "👥 Приглашено: {n}\n💰 Общий доход: {total} ⭐\n💵 Доступно: {avail} ⭐",
         "ref_invite": "Отправить приглашение", "ref_copy": "Копировать реф. ссылку",
-        "ref_list": "Список игроков", "ref_claim": "Забрать {a}$",
+        "ref_list": "Список игроков", "ref_claim": "Забрать {a} ⭐",
         "ref_invite_text": "Играй в кубики со мной!",
         "ref_list_title": "👥 Ваши рефералы (по обороту, до 20)",
         "ref_list_empty": "Пока никого нет", "ref_anon": "Аноним",
         "ref_more": "🤝 Реф. программа\n\nПриглашайте друзей по своей ссылке и получайте 50% от "
                     "прибыли казино с каждой их ставки.\n\n"
-                    "<b>Пример:</b> <i>друг сделал 100$ оборота, казино заработало 5$ — "
-                    "вам начислится 2.5$ (50%)</i>",
+                    "<b>Пример:</b> <i>друг сделал 100 ⭐ оборота, казино заработало 5 ⭐ — "
+                    "вам начислится 2.5 ⭐ (50%)</i>",
         "back2": "<< Назад",
         "name_text": "🕵️ Выберите имя, которое будет отображаться в топе. Крупные ставки "
                      "публикуются в отдельном канале и видны всем!",
@@ -203,15 +205,15 @@ TXT = {
         "nick_prompt": "Отправьте никнейм (3–20 символов: буквы, цифры, _ - .)",
         "nick_bad": "Некорректный никнейм. 3–20 символов: буквы, цифры, _ - .",
         "games_header": "🎮 Выберите игру, на которую хотите сделать ставку!\n\n"
-                        "➕ Ставка: {bet} $\n👛 Баланс: {bal} $",
+                        "➕ Ставка: {bet} ⭐\n👛 Баланс: {bal} ⭐",
         "settings": "⚙️ Настройки", "deposit": "📥 Пополнить", "withdraw": "📤 Вывести",
         "tx": "💼 Транзакции", "back": "< Назад",
         "r_bal": "💰 Баланс", "r_play": "🎮 Играть", "r_menu": "☰ Меню",
-        "wallet_text": "👛 Баланс: {bal} $",
+        "wallet_text": "👛 Баланс: {bal} ⭐",
         "header": "🎮 Выберите исход игры, на который хотите сделать ставку!\n\n"
-                  "➕ Ставка: {bet} $\n👛 Баланс: {bal} $",
-        "settings_text": "⚙️ Настройки\n\nЯзык: Русский\nСтавка: {bet} $\n\n"
-                         "Изменить ставку: напишите «ставка 0.5»",
+                  "➕ Ставка: {bet} ⭐\n👛 Баланс: {bal} ⭐",
+        "settings_text": "⚙️ Настройки\n\nЯзык: Русский\nСтавка: {bet} ⭐\n\n"
+                         "Изменить ставку: напишите «ставка 10»",
         "lang_ok": "✅ Язык изменён",
         "soon": "Скоро будет доступно",
         'k_demo': 'Демо-пополнение',
@@ -219,16 +221,16 @@ TXT = {
         'demo_alert': '🧪 Это демо-казино: пополнение и вывод недоступны.',
         'private_only': 'Это доступно только в личке с ботом',
         'not_yours': 'Это не ваше меню. Напишите /game',
-        "bet_max": "Максимальная сумма ставки: {hi} $",
-        "win_cap": "Возможный чистый выигрыш больше лимита {w} $. Уменьшите ставку.",
+        "bet_max": "Максимальная сумма ставки: {hi} ⭐",
+        "win_cap": "Возможный чистый выигрыш больше лимита {w} ⭐. Уменьшите ставку.",
         "no_funds": "Недостаточно средств",
         "wait": "Дождитесь окончания броска",
-        "win": "🎉 «{o}» — победа! +{p} $\n💸 Комиссия {pc}%: −{f} $",
-        "lose": "😔 «{o}» не сыграло. −{b} $",
+        "win": "🎉 «{o}» — победа! +{p} ⭐\n💸 Комиссия {pc}%: −{f} ⭐",
+        "lose": "😔 «{o}» не сыграло. −{b} ⭐",
         "err": "Ошибка, ставка возвращена",
-        "bet_ok": "✅ Ставка: {b} $",
-        "bet_min": "Минимальная ставка — {lo} $",
-        "bet_prompt": "Отправьте ставку, например: ставка 0.5\nТекущая ставка: {b} $",
+        "bet_ok": "✅ Ставка: {b} ⭐",
+        "bet_min": "Минимальная ставка — {lo} ⭐",
+        "bet_prompt": "Отправьте ставку, например: ставка 10\nТекущая ставка: {b} ⭐",
         "tx_title": "💼 Последние транзакции (UTC)",
         "tx_empty": "Транзакций пока нет",
         "k_bet": "Ставка", "k_win": "Выигрыш", "k_give": "Пополнение", "k_refund": "Возврат",
@@ -236,29 +238,29 @@ TXT = {
         "k_deposit": "Пополнение",
         "k_reload": "Релоад", "k_weekly": "Еженедельный бонус", "k_monthly": "Ежемесячный бонус",
         "vb_text": "🎁 {title} — {pct}% от оценочной прибыли казино с вашего оборота, "
-                   "выдаётся раз в {days} дн.\n\n📊 Оборот с прошлой выдачи: {turn} $\n"
-                   "💵 Доступно: {a} $",
+                   "выдаётся раз в {days} дн.\n\n📊 Оборот с прошлой выдачи: {turn} ⭐\n"
+                   "💵 Доступно: {a} ⭐",
         "vb_wait": "⏳ Следующая выдача через {t}",
         "vb_none": "Пока нечего забирать — играйте!",
-        "vb_got": "✅ Получено {a} $",
+        "vb_got": "✅ Получено {a} ⭐",
         "live_btn": "📡 Прямой эфир ставок",
         "sub_text": "Чтобы пользоваться ботом, подпишитесь на наши каналы, "
                     "затем нажмите «Я подписался».",
         "sub_btn": "📢 Подписаться", "sub_check": "✅ Я подписался",
         "sub_no": "Подписка не найдена. Подпишитесь на все каналы и нажмите кнопку ещё раз.",
         "k_withdraw": "Вывод",
-        "max_win": "Лимит выигрыша за одну ставку — {w} $. Для этого исхода максимальная "
-                   "ставка на бросок — {b} $.",
-        "max_win_na": "Этот исход сейчас недоступен: выигрыш превысит лимит {w} $ за ставку.",
-        "wd_ask": "Введите сумму вывода в $ (минимум {m} $). Доступно: {bal} $.",
-        "wd_bad": "Введите сумму числом, не меньше {m} $.",
-        "wd_details": "Сумма: {a} $. Теперь напишите реквизиты для выплаты "
+        "max_win": "Лимит выигрыша за одну ставку — {w} ⭐. Для этого исхода максимальная "
+                   "ставка на бросок — {b} ⭐.",
+        "max_win_na": "Этот исход сейчас недоступен: выигрыш превысит лимит {w} ⭐ за ставку.",
+        "wd_ask": "Введите сумму вывода в звёздах (минимум {m} ⭐). Доступно: {bal} ⭐.",
+        "wd_bad": "Введите сумму числом, не меньше {m} ⭐.",
+        "wd_details": "Сумма: {a} ⭐. Теперь напишите реквизиты для выплаты "
                       "(например, @username в Telegram).",
         "wd_bad_details": "Реквизиты слишком короткие, напишите ещё раз.",
-        "wd_sent": "✅ Заявка #{id} на вывод {a} $ принята. Сумма списана с баланса, "
+        "wd_sent": "✅ Заявка #{id} на вывод {a} ⭐ принята. Сумма списана с баланса, "
                    "выплата вручную. Мы напишем, когда она будет готова.",
-        "wd_paid": "✅ Вывод #{id} на {a} $ выплачен.",
-        "wd_rejected": "❌ Вывод #{id} отклонён, {a} $ возвращены на баланс.",
+        "wd_paid": "✅ Вывод #{id} на {a} ⭐ выплачен.",
+        "wd_rejected": "❌ Вывод #{id} отклонён, {a} ⭐ возвращены на баланс.",
         "k_spin": "Бонус спин",
         "earn_text": "🤑 Зарабатывай на чатах 50% с прибыли казино!\n\n"
                      "Новые пользователи, которые не заходили в бота, автоматически "
@@ -273,28 +275,28 @@ TXT = {
         "ctop_btn": "🏆 Топ чатов", "ctop_title": "🏆 Топ чатов по обороту игроков из чата:",
         "ctop_empty": "Пока нет чатов с игроками.",
         "spin_text": "🎰 Бонус спин\n\nРаз в сутки бесплатная крутка!\n\n"
-                     "🍋🍋🍋 — {p1} $\n🍇🍇🍇 — {p2} $\n🅱️🅱️🅱️ (BAR) — {p3} $\n7️⃣7️⃣7️⃣ — {p4} $",
+                     "🍋🍋🍋 — {p1} ⭐\n🍇🍇🍇 — {p2} ⭐\n🅱️🅱️🅱️ (BAR) — {p3} ⭐\n7️⃣7️⃣7️⃣ — {p4} ⭐",
         "spin_wait": "⏳ Следующий спин через {t}",
         "spin_btn": "🎰 Крутить",
         "spin_used": "Сегодня спин уже использован",
-        "spin_win": "🎉 Бонус спин: выпало {c}! +{p} $",
+        "spin_win": "🎉 Бонус спин: выпало {c}! +{p} ⭐",
         "spin_lose": "😔 Бонус спин: ничего не выпало. Приходите через сутки!",
         "spin_err": "Не удалось крутить, попробуйте ещё раз",
         "dep_title": "📥 Пополнение\n\nВыберите сумму или напишите: пополнить 15\n"
-                     "От {lo} до {hi} $. Оплата криптовалютой через @CryptoBot, "
+                     "От {lo} до {hi} ⭐. Оплата криптовалютой через @CryptoBot, "
                      "зачисление в долларах.",
-        "dep_invoice": "📥 Счёт на {a} $\n\nОплатите по кнопке ниже. Баланс пополнится "
+        "dep_invoice": "📥 Счёт на {a} ⭐\n\nОплатите по кнопке ниже. Баланс пополнится "
                        "автоматически, счёт действует 1 час.",
         "pay_btn": "💳 Оплатить", "check_btn": "🔄 Проверить оплату",
-        "dep_ok": "✅ Баланс пополнен на {a} $\n👛 Баланс: {bal} $",
+        "dep_ok": "✅ Баланс пополнен на {a} ⭐\n👛 Баланс: {bal} ⭐",
         "dep_wait": "Оплата ещё не поступила", "dep_done": "Этот счёт уже зачислен",
-        "dep_range": "Сумма от {lo} до {hi} $",
+        "dep_range": "Сумма от {lo} до {hi} ⭐",
         "dep_err": "Не удалось создать счёт, попробуйте позже",
         "dep_stars_btn": "⭐ Telegram Stars",
-        "stars_title": "⭐ Пополнение звёздами\n\nКурс: {p} ⭐ = 1 $.\n"
+        "stars_title": "⭐ Пополнение звёздами\n\nБаланс в звёздах: 1 к 1.\n"
                          "Выберите пакет или напишите: звезды 300 (от 1 до {mx} ⭐).",
         "stars_inv_title": "Пополнение баланса",
-        "stars_inv_desc": "Зачисление {a} $ на игровой баланс",
+        "stars_inv_desc": "Зачисление {a} ⭐ на игровой баланс",
         "stars_range": "Количество звёзд от 1 до {mx}",
     },
     "en": {
@@ -306,27 +308,27 @@ TXT = {
         "earn": "Earn in chat", "vip": "VIP club",
         "profile": "Profile",
         "profile_text": "👤 Name: {name}\n🆔 Your ID: <code>{id}</code>\n🕒 Registered: {reg}\n\n"
-                        "💰 Balance: {bal} $\n📊 Turnover: {turn} $\n🎁 Bonuses given: {bonus} $\n\n"
+                        "💰 Balance: {bal} ⭐\n📊 Turnover: {turn} ⭐\n🎁 Bonuses given: {bonus} ⭐\n\n"
                         "🧪 Demo",
         "vip_home": "Rank - {icon} {name}\n\nYour VIP progress - {pct}%\n{bar}\n\n"
                     "{icon} {name} → {nicon} {nname}\n\n"
-                    "📊 Turnover: {turn} $\n🔼 To next rank: {left} $",
-        "vip_max": "Rank - {icon} {name}\n\nYou have reached the top rank!\n\n📊 Turnover: {turn} $",
-        "vip_card": "Rank - {icon} {name}\n\n📊 Required turnover: {need} $\n\n"
-                    "✅ Rakeback\n✅ Reward up to {reward}$\n✅ Reload for {reload} days\n"
+                    "📊 Turnover: {turn} ⭐\n🔼 To next rank: {left} ⭐",
+        "vip_max": "Rank - {icon} {name}\n\nYou have reached the top rank!\n\n📊 Turnover: {turn} ⭐",
+        "vip_card": "Rank - {icon} {name}\n\n📊 Required turnover: {need} ⭐\n\n"
+                    "✅ Rakeback\n✅ Reward up to {reward} ⭐\n✅ Reload for {reload} days\n"
                     "✅ Weekly bonus\n{monthly} Monthly bonus",
         "rb_btn": "Rakeback", "reload_btn": "Reload", "weekly_btn": "Weekly",
         "monthly_btn": "Monthly", "more_btn": "Details",
         "locked": "This bonus unlocks at rank — {rank}",
         "rb_text": "💸 Rakeback — a bonus that instantly returns part of your stake.\n\n"
-                   "💵 Available: {a} $",
-        "rb_claim": "Claim {a}$", "rb_none": "Nothing to claim yet",
-        "rb_got": "✅ Received {a} $",
+                   "💵 Available: {a} ⭐",
+        "rb_claim": "Claim {a} ⭐", "rb_none": "Nothing to claim yet",
+        "rb_got": "✅ Received {a} ⭐",
         "vip_more": "💰 Get 40% back from every bet's turnover as bonuses!\n\n"
                     "Rakeback - 15%\nReload per rank - 10%\nRank reward - 5%\n"
                     "Weekly bonus - 7%\nMonthly bonus - 3%\n\n"
-                    "<b>Example:</b> <i>a player made $100 turnover, win commission 5%, "
-                    "the casino earned $5. From that profit $2 (40%) returns as bonuses</i>",
+                    "<b>Example:</b> <i>a player made 100 ⭐ turnover, win commission 5%, "
+                    "the casino earned 5 ⭐. From that profit 2 ⭐ (40%) returns as bonuses</i>",
         "k_rakeback": "Rakeback", "k_refbonus": "Referral income",
         "k_take": "Debit", "k_check_out": "Check created", "k_check_in": "Check", "k_check_back": "Check refund",
         "checks_text": "🧾 Create a check or multi-check to instantly send funds to any "
@@ -334,24 +336,24 @@ TXT = {
                        "🔗 Every check carries your referral link: a new player who activates "
                        "it becomes your referral.",
         "ck_create": "Create check", "ck_chat": "Create from chat", "ck_mine": "My checks",
-        "ck_ask_amount": "🧾 Send the amount of one activation ({lo} to {hi} $), e.g.: 5",
-        "ck_ask_count": "💵 {a} $ per activation.\n\nHow many activations? Choose or send a "
+        "ck_ask_amount": "🧾 Send the amount of one activation ({lo} to {hi} ⭐), e.g.: 5",
+        "ck_ask_count": "💵 {a} ⭐ per activation.\n\nHow many activations? Choose or send a "
                         "number (1–{mx}). 1 is a regular check, more is a multi-check.",
         "ck_bad": "Invalid value, try again",
         "ck_cancel": "Cancel",
-        "ck_done": "✅ Check created!\n\n💵 {a} $ × {n} = {tot} $\n\n🔗 Link:\n<code>{link}</code>",
-        "ck_view": "🧾 Check\n\n💵 {a} $ × {n} = {tot} $\n✅ Activated: {u}/{n}\n"
+        "ck_done": "✅ Check created!\n\n💵 {a} ⭐ × {n} = {tot} ⭐\n\n🔗 Link:\n<code>{link}</code>",
+        "ck_view": "🧾 Check\n\n💵 {a} ⭐ × {n} = {tot} ⭐\n✅ Activated: {u}/{n}\n"
                    "📌 Status: {st}\n\n🔗 Link:\n<code>{link}</code>",
         "ck_st_active": "active", "ck_st_done": "used up", "ck_st_revoked": "revoked",
         "ck_share": "Share", "ck_revoke": "Revoke check",
-        "ck_revoked": "✅ Check revoked, refunded {a} $",
+        "ck_revoked": "✅ Check revoked, refunded {a} ⭐",
         "ck_list_empty": "You have no checks yet", "ck_list_title": "🧾 Your checks",
-        "ck_ok": "✅ Check activated! +{a} $\n👛 Balance: {bal} $",
+        "ck_ok": "✅ Check activated! +{a} ⭐\n👛 Balance: {bal} ⭐",
         "ck_used": "You have already activated this check", "ck_gone": "Check is invalid or used up",
         "ck_own": "You can't activate your own check",
         "ck_creator_note": "🧾 Your check was activated ({u}/{n}).",
-        "ck_msg": "🧾 Check for ${a} of game balance. Press the button to receive.",
-        "ck_get": "Get ${a}", "ck_inline_none": "No active checks — create one in the bot",
+        "ck_msg": "🧾 Check for {a} ⭐ of game balance. Press the button to receive.",
+        "ck_get": "Get {a} ⭐", "ck_inline_none": "No active checks — create one in the bot",
         "top_choose": "🏆 Choose a top category",
         "top_players": "Top players", "top_chats": "Top chats",
         "p_all": "All time", "p_today": "Today", "p_yday": "Yesterday",
@@ -360,20 +362,20 @@ TXT = {
         "pt_week": "the week", "pt_month": "the month",
         "top_title": "⭐ Top players by turnover for «{p}»",
         "top_upd": "Updated every 5 min. UTC+0",
-        "top_you": "👤 Your turnover: {t} $, place in top: {n}",
+        "top_you": "👤 Your turnover: {t} ⭐, place in top: {n}",
         "top_empty": "Nobody yet", "top_anon": "Anonymous",
         "ref_text": "🤝 Earn 50% of the casino's profit from every bet!\n\n"
                     "🔗 Your referral link:\n<code>{link}</code>\n\n"
-                    "👥 Invited: {n}\n💰 Total income: {total} $\n💵 Available: {avail} $",
+                    "👥 Invited: {n}\n💰 Total income: {total} ⭐\n💵 Available: {avail} ⭐",
         "ref_invite": "Send invitation", "ref_copy": "Copy referral link",
-        "ref_list": "Players list", "ref_claim": "Claim {a}$",
+        "ref_list": "Players list", "ref_claim": "Claim {a} ⭐",
         "ref_invite_text": "Play dice with me!",
         "ref_list_title": "👥 Your referrals (by turnover, up to 20)",
         "ref_list_empty": "Nobody yet", "ref_anon": "Anonymous",
         "ref_more": "🤝 Referral program\n\nInvite friends with your link and get 50% of the "
                     "casino's profit from each of their bets.\n\n"
-                    "<b>Example:</b> <i>a friend made $100 turnover, the casino earned $5 — "
-                    "you get $2.5 (50%)</i>",
+                    "<b>Example:</b> <i>a friend made 100 ⭐ turnover, the casino earned 5 ⭐ — "
+                    "you get 2.5 ⭐ (50%)</i>",
         "back2": "<< Back",
         "name_text": "🕵️ Choose the name shown in the top. Big bets are published "
                      "in a separate channel and visible to everyone!",
@@ -382,15 +384,15 @@ TXT = {
         "nick_prompt": "Send a nickname (3–20 chars: letters, digits, _ - .)",
         "nick_bad": "Invalid nickname. 3–20 chars: letters, digits, _ - .",
         "games_header": "🎮 Choose a game to bet on!\n\n"
-                        "➕ Stake: {bet} $\n👛 Balance: {bal} $",
+                        "➕ Stake: {bet} ⭐\n👛 Balance: {bal} ⭐",
         "settings": "⚙️ Settings", "deposit": "📥 Deposit", "withdraw": "📤 Withdraw",
         "tx": "💼 Transactions", "back": "< Back",
         "r_bal": "💰 Balance", "r_play": "🎮 Play", "r_menu": "☰ Menu",
-        "wallet_text": "👛 Balance: {bal} $",
+        "wallet_text": "👛 Balance: {bal} ⭐",
         "header": "🎮 Choose the outcome you want to bet on!\n\n"
-                  "➕ Stake: {bet} $\n👛 Balance: {bal} $",
-        "settings_text": "⚙️ Settings\n\nLanguage: English\nStake: {bet} $\n\n"
-                         "Change stake: write «stake 0.5»",
+                  "➕ Stake: {bet} ⭐\n👛 Balance: {bal} ⭐",
+        "settings_text": "⚙️ Settings\n\nLanguage: English\nStake: {bet} ⭐\n\n"
+                         "Change stake: write «stake 10»",
         "lang_ok": "✅ Language changed",
         "soon": "Coming soon",
         'k_demo': 'Demo refill',
@@ -398,16 +400,16 @@ TXT = {
         'demo_alert': '🧪 This is a demo casino: deposits and withdrawals are unavailable.',
         'private_only': 'Available only in a private chat with the bot',
         'not_yours': 'Not your menu. Send /game',
-        "bet_max": "Maximum stake: ${hi}",
-        "win_cap": "Possible net win exceeds the ${w} limit. Lower your stake.",
+        "bet_max": "Maximum stake: {hi} ⭐",
+        "win_cap": "Possible net win exceeds the {w} ⭐ limit. Lower your stake.",
         "no_funds": "Insufficient funds",
         "wait": "Wait for the throw to finish",
-        "win": "🎉 «{o}» — you win! +{p} $\n💸 Fee {pc}%: −{f} $",
-        "lose": "😔 «{o}» did not hit. −{b} $",
+        "win": "🎉 «{o}» — you win! +{p} ⭐\n💸 Fee {pc}%: −{f} ⭐",
+        "lose": "😔 «{o}» did not hit. −{b} ⭐",
         "err": "Error, stake refunded",
-        "bet_ok": "✅ Stake: {b} $",
-        "bet_min": "Minimum stake is {lo} $",
-        "bet_prompt": "Send a stake, e.g.: stake 0.5\nCurrent stake: {b} $",
+        "bet_ok": "✅ Stake: {b} ⭐",
+        "bet_min": "Minimum stake is {lo} ⭐",
+        "bet_prompt": "Send a stake, e.g.: stake 10\nCurrent stake: {b} ⭐",
         "tx_title": "💼 Recent transactions (UTC)",
         "tx_empty": "No transactions yet",
         "k_bet": "Bet", "k_win": "Win", "k_give": "Deposit", "k_refund": "Refund",
@@ -415,27 +417,27 @@ TXT = {
         "k_deposit": "Deposit",
         "k_reload": "Reload", "k_weekly": "Weekly bonus", "k_monthly": "Monthly bonus",
         "vb_text": "🎁 {title} — {pct}% of the casino's estimated profit from your turnover, "
-                   "paid once every {days} days.\n\n📊 Turnover since last payout: {turn} $\n"
-                   "💵 Available: {a} $",
+                   "paid once every {days} days.\n\n📊 Turnover since last payout: {turn} ⭐\n"
+                   "💵 Available: {a} ⭐",
         "vb_wait": "⏳ Next payout in {t}",
         "vb_none": "Nothing to claim yet — keep playing!",
-        "vb_got": "✅ Received {a} $",
+        "vb_got": "✅ Received {a} ⭐",
         "live_btn": "📡 Live bets",
         "sub_text": "To use the bot, subscribe to our channels, "
                     "then tap \"I subscribed\".",
         "sub_btn": "📢 Subscribe", "sub_check": "✅ I subscribed",
         "sub_no": "Subscription not found. Subscribe to all channels and tap the button again.",
         "k_withdraw": "Withdrawal",
-        "max_win": "Max win per bet is {w} $. For this outcome the maximum stake per throw is {b} $.",
-        "max_win_na": "This outcome is unavailable right now: the win would exceed the {w} $ limit.",
-        "wd_ask": "Enter the withdrawal amount in $ (minimum {m} $). Available: {bal} $.",
-        "wd_bad": "Enter the amount as a number, at least {m} $.",
-        "wd_details": "Amount: {a} $. Now send the payout details (e.g. your Telegram @username).",
+        "max_win": "Max win per bet is {w} ⭐. For this outcome the maximum stake per throw is {b} ⭐.",
+        "max_win_na": "This outcome is unavailable right now: the win would exceed the {w} ⭐ limit.",
+        "wd_ask": "Enter the withdrawal amount in Stars (minimum {m} ⭐). Available: {bal} ⭐.",
+        "wd_bad": "Enter the amount as a number, at least {m} ⭐.",
+        "wd_details": "Amount: {a} ⭐. Now send the payout details (e.g. your Telegram @username).",
         "wd_bad_details": "Details are too short, please send them again.",
-        "wd_sent": "✅ Withdrawal #{id} for {a} $ accepted. The amount was deducted from your "
+        "wd_sent": "✅ Withdrawal #{id} for {a} ⭐ accepted. The amount was deducted from your "
                    "balance; payouts are manual. We will message you when it is paid.",
-        "wd_paid": "✅ Withdrawal #{id} for {a} $ has been paid.",
-        "wd_rejected": "❌ Withdrawal #{id} was rejected, {a} $ returned to your balance.",
+        "wd_paid": "✅ Withdrawal #{id} for {a} ⭐ has been paid.",
+        "wd_rejected": "❌ Withdrawal #{id} was rejected, {a} ⭐ returned to your balance.",
         "k_spin": "Bonus spin",
         "earn_text": "🤑 Earn from chats: 50% of the casino's profit!\n\n"
                      "New users who have never opened the bot automatically become "
@@ -450,28 +452,28 @@ TXT = {
         "ctop_btn": "🏆 Top chats", "ctop_title": "🏆 Top chats by turnover of its players:",
         "ctop_empty": "No chats with players yet.",
         "spin_text": "🎰 Bonus spin\n\nOne free spin per day!\n\n"
-                     "🍋🍋🍋 — {p1} $\n🍇🍇🍇 — {p2} $\n🅱️🅱️🅱️ (BAR) — {p3} $\n7️⃣7️⃣7️⃣ — {p4} $",
+                     "🍋🍋🍋 — {p1} ⭐\n🍇🍇🍇 — {p2} ⭐\n🅱️🅱️🅱️ (BAR) — {p3} ⭐\n7️⃣7️⃣7️⃣ — {p4} ⭐",
         "spin_wait": "⏳ Next spin in {t}",
         "spin_btn": "🎰 Spin",
         "spin_used": "Today's spin is already used",
-        "spin_win": "🎉 Bonus spin: {c}! +{p} $",
+        "spin_win": "🎉 Bonus spin: {c}! +{p} ⭐",
         "spin_lose": "😔 Bonus spin: no luck. Come back tomorrow!",
         "spin_err": "Could not spin, please try again",
         "dep_title": "📥 Deposit\n\nChoose an amount or write: deposit 15\n"
-                     "From {lo} to {hi} $. Pay with crypto via @CryptoBot, "
+                     "From {lo} to {hi} ⭐. Pay with crypto via @CryptoBot, "
                      "credited in dollars.",
-        "dep_invoice": "📥 Invoice for {a} $\n\nPay with the button below. Your balance is "
+        "dep_invoice": "📥 Invoice for {a} ⭐\n\nPay with the button below. Your balance is "
                        "credited automatically, the invoice is valid for 1 hour.",
         "pay_btn": "💳 Pay", "check_btn": "🔄 Check payment",
-        "dep_ok": "✅ Balance topped up by {a} $\n👛 Balance: {bal} $",
+        "dep_ok": "✅ Balance topped up by {a} ⭐\n👛 Balance: {bal} ⭐",
         "dep_wait": "Payment not received yet", "dep_done": "This invoice is already credited",
-        "dep_range": "Amount from {lo} to {hi} $",
+        "dep_range": "Amount from {lo} to {hi} ⭐",
         "dep_err": "Could not create an invoice, try again later",
         "dep_stars_btn": "⭐ Telegram Stars",
-        "stars_title": "⭐ Deposit with Stars\n\nRate: {p} ⭐ = 1 $.\n"
+        "stars_title": "⭐ Deposit with Stars\n\nBalance is kept in Stars, 1:1.\n"
                          "Choose a pack or write: stars 300 (from 1 to {mx} ⭐).",
         "stars_inv_title": "Balance top-up",
-        "stars_inv_desc": "{a} $ credited to your game balance",
+        "stars_inv_desc": "{a} ⭐ credited to your game balance",
         "stars_range": "Stars amount from 1 to {mx}",
     },
 }
@@ -929,7 +931,7 @@ async def screen_tx(ev, uid):
                             "ORDER BY id DESC LIMIT 10", uid)
     if rows:
         lines = [f"{r['created']:%d.%m %H:%M}  {T(lang, 'k_' + r['kind'])}  "
-                 f"{'+' if r['amount'] > 0 else '−'}{fmt(abs(r['amount']))} $" for r in rows]
+                 f"{'+' if r['amount'] > 0 else '−'}{fmt(abs(r['amount']))} ⭐" for r in rows]
         text = T(lang, "tx_title") + "\n\n" + "\n".join(lines)
     else:
         text = T(lang, "tx_empty")
@@ -981,12 +983,12 @@ async def screen_name_settings(ev, uid):
 
 RANKS = [
     {"ru": "Нет ранга", "en": "No rank", "icon": "✨", "need": 0},
-    {"ru": "Бронза", "en": "Bronze", "icon": "🥉", "need": 100_000,
-     "reward": 5, "reload": 3, "monthly": False},
-    {"ru": "Серебро", "en": "Silver", "icon": "🥈", "need": 500_000,
-     "reward": 20, "reload": 5, "monthly": False},
-    {"ru": "Платина I", "en": "Platinum I", "icon": "💠", "need": 2_500_000,
-     "reward": 75, "reload": 14, "monthly": True},
+    {"ru": "Бронза", "en": "Bronze", "icon": "🥉", "need": 5_000_000,
+     "reward": 250, "reload": 3, "monthly": False},
+    {"ru": "Серебро", "en": "Silver", "icon": "🥈", "need": 25_000_000,
+     "reward": 1000, "reload": 5, "monthly": False},
+    {"ru": "Платина I", "en": "Platinum I", "icon": "💠", "need": 125_000_000,
+     "reward": 3750, "reload": 14, "monthly": True},
 ]
 UNLOCK = {"reload": 1, "weekly": 1, "monthly": 3}     # с какого ранга доступен бонус
 
@@ -1186,7 +1188,7 @@ async def screen_top_players(ev, uid, period="all"):
         for r in await pool.fetch("SELECT id, name_mode, nick, full_name FROM users "
                                   "WHERE id = ANY($1::bigint[])", [i for i, _ in rows]):
             names[r["id"]] = public_name(r, lang)
-    lines = [f"{MEDALS[i]} {html.escape(names.get(pid, T(lang, 'top_anon')))}: {fmt_big(t)} $"
+    lines = [f"{MEDALS[i]} {html.escape(names.get(pid, T(lang, 'top_anon')))}: {fmt_big(t)} ⭐"
              for i, (pid, t) in enumerate(rows)]
     mine, place = await top_me(period, uid)
     text = (T(lang, "top_title", p=T(lang, "pt_" + period)) + "\n\n"
@@ -1343,7 +1345,7 @@ async def cmd_start(m: Message, command: CommandObject):
 async def cmd_wallet(m: Message):
     if m.chat.type != "private":
         u = await get_user(m.from_user.id)
-        return await m.reply(f"💰 {fmt(u['balance'])} $ (demo)")
+        return await m.reply(f"💰 {fmt(u['balance'])} ⭐ (demo)")
     await screen_wallet(m, m.from_user.id)
 
 
@@ -1449,7 +1451,7 @@ async def ref_list(c: CallbackQuery):
             name = r["nick"]
         else:
             name = r["full_name"] or str(r["id"])
-        lines.append(f"{i}. {html.escape(name)} — {fmt_big(r['turnover'])} $")
+        lines.append(f"{i}. {html.escape(name)} — {fmt_big(r['turnover'])} ⭐")
     text = T(lang, "ref_list_title") + "\n\n" + ("\n".join(lines) if lines
                                                  else T(lang, "ref_list_empty"))
     await show(c, text, InlineKeyboardMarkup(
@@ -1484,7 +1486,7 @@ def wd_kb(wid):
 
 def wd_card(r):
     return (f"📤 Заявка #{r['id']}\nИгрок: {r['user_id']}\n"
-            f"Сумма: {fmt(r['amount'])} $ ({r['amount'] // STAR_C} ⭐)\n"
+            f"Сумма: {fmt(r['amount'])} ⭐\n"
             f"Реквизиты: {html.escape(r['details'])}")
 
 
@@ -1532,23 +1534,58 @@ async def wd_input(m: Message):
     if not state:
         return
     cents = state["amount"]
+    r = await create_withdrawal(uid, cents, text)
+    if not r:
+        return await m.answer(T(lang, "wd_bad", m=fmt(MIN_WD_C)))
+    await m.answer(T(lang, "wd_sent", id=r["id"], a=fmt(cents)))
+
+
+async def create_withdrawal(uid, cents, details):
+    """Общее для бота и мини-аппа: атомарно списывает, создаёт заявку и пишет админу."""
     async with pool.acquire() as conn, conn.transaction():
         taken = await conn.fetchval(
             "UPDATE users SET balance = balance - $1 WHERE id=$2 AND balance >= $1 RETURNING 1",
             cents, uid)
-        if taken:
-            r = await conn.fetchrow(
-                "INSERT INTO withdrawals(user_id, amount, details) VALUES($1,$2,$3) RETURNING *",
-                uid, cents, text)
-            await conn.execute(
-                "INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)", uid, -cents)
-    if not taken:
-        return await m.answer(T(lang, "wd_bad", m=fmt(MIN_WD_C)))
-    await m.answer(T(lang, "wd_sent", id=r["id"], a=fmt(cents)))
+        if not taken:
+            return None
+        r = await conn.fetchrow(
+            "INSERT INTO withdrawals(user_id, amount, details) VALUES($1,$2,$3) RETURNING *",
+            uid, cents, details)
+        await conn.execute(
+            "INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)", uid, -cents)
     try:
         await bot.send_message(ADMIN_ID, wd_card(r), reply_markup=wd_kb(r["id"]))
     except Exception:
         logging.exception("не удалось уведомить админа, заявка #%s", r["id"])
+    return r
+
+
+async def webapp_withdraw(request: web.Request):
+    try:
+        body = await request.json()
+        uid = webapp_user(body["initData"])
+        cents, details = body["cents"], str(body["details"]).strip()
+    except (ValueError, KeyError, TypeError):
+        return web.json_response({"error": "Неверный запрос"})
+    if uid is None:
+        return web.json_response({"error": f"Вход не прошёл: {WEBAPP_WHY}"})
+    if not is_admin(uid) and await missing_channels(uid):
+        return web.json_response({"error": "Сначала подпишитесь на канал (напишите боту /start)"})
+    async with LOCKS[uid]:
+        u = await get_user(uid)
+        lang = u["lang"]
+        if not STARS_ON:
+            return web.json_response({"error": T(lang, "demo_alert")})
+        if type(cents) is not int or not MIN_WD_C <= cents <= u["balance"]:
+            return web.json_response({"error": T(lang, "wd_bad", m=fmt(MIN_WD_C))})
+        if not 3 <= len(details) <= 200:
+            return web.json_response({"error": T(lang, "wd_bad_details")})
+        r = await create_withdrawal(uid, cents, details)
+        if not r:
+            return web.json_response({"error": T(lang, "no_funds")})
+        u = await get_user(uid)
+    return web.json_response({"ok": T(lang, "wd_sent", id=r["id"], a=fmt(cents)),
+                              "balance": fmt(u["balance"])})
 
 
 @dp.message(Command("withdrawals"), F.chat.type == "private")
@@ -1642,7 +1679,7 @@ async def ck_nav(c: CallbackQuery):
     if act == "list":
         rows = await pool.fetch("SELECT code, amount, total, used, status FROM checks "
                                 "WHERE creator=$1 ORDER BY created DESC LIMIT 10", uid)
-        kb_rows = [[ib(f"{'🟢' if r['status'] == 'active' else '⚪'} {fmt(r['amount'])} $ × "
+        kb_rows = [[ib(f"{'🟢' if r['status'] == 'active' else '⚪'} {fmt(r['amount'])} ⭐ × "
                        f"{r['total']} ({r['used']}/{r['total']})", f"ck:v:{r['code']}")]
                    for r in rows]
         kb_rows.append([ib(T(lang, "back"), "m:checks")])
@@ -1700,11 +1737,15 @@ def check_png(cents: int, n: int = 1) -> bytes:
         cube(x, y, r, "#6a43d6", "#452a9c", "#553399")
     cube(880, 120, 76, "#d9c8ff", "#8f63f0", "#b194ff")
     d.text((60, 62), f"x {n}", font=f(46), fill="white", anchor="lm")
-    amount = "$" + fmt(cents)
+    amount = fmt(cents)
     size = 210
-    while d.textlength(amount, font=f(size)) > 640:
+    while d.textlength(amount, font=f(size)) > 520:
         size -= 10
     d.text((55, 300), amount, font=f(size), fill="white", anchor="lm", stroke_width=4, stroke_fill="white")
+    sx, sy = 55 + d.textlength(amount, font=f(size)) + 70, 300
+    d.polygon([(sx + (60 if i % 2 == 0 else 27) * math.sin(i * math.pi / 5),
+                sy - (60 if i % 2 == 0 else 27) * math.cos(i * math.pi / 5)) for i in range(10)],
+              fill="#ffc83d")
     d.text((60, 495), "DARKCUBE CASINO", font=f(38), fill="#d9c8ff", anchor="lm")
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=92)
@@ -1713,7 +1754,7 @@ def check_png(cents: int, n: int = 1) -> bytes:
 
 async def check_image_handler(request: web.Request):
     v, n = request.match_info["cents"], request.match_info["n"]
-    if not (v.isdigit() and n.isdigit() and len(v) <= 6 and len(n) <= 4
+    if not (v.isdigit() and n.isdigit() and len(v) <= 7 and len(n) <= 4
             and CHECK_MIN_C <= int(v) <= CHECK_MAX_C and 1 <= int(n) <= CHECK_MAX_N):
         raise web.HTTPNotFound()
     return web.Response(body=check_png(int(v), int(n)), content_type="image/jpeg")
@@ -1789,7 +1830,7 @@ async def cmd_reset_balances(m: Message):
         ib("✅ Да, обнулить всем", "resetbal:yes"), ib("Отмена", "resetbal:no")]])
     await m.answer(
         f"⚠️ Обнулить ВСЁ у ВСЕХ игроков?\n\nИгроков с балансом: {r['n']}\n"
-        f"Общая сумма балансов: {fmt(r['s'])} $\n\n"
+        f"Общая сумма балансов: {fmt(r['s'])} ⭐\n\n"
         "Будет сброшено: баланс, оборот и VIP-ранг, накопленный рейкбек и реф. доход, "
         "счётчик выданных бонусов, прогресс релоада/еженедельного/ежемесячного.\n"
         "Не затрагиваются: рефералы (кто кого привёл), история операций, заявки на вывод.\n\n"
@@ -1832,10 +1873,10 @@ async def cmd_bank(m: Message):
         "WHERE status='pending'")
     net = t["dep"] - t["wd"] - b["liab"]
     await m.answer(
-        f"🏦 Банк\n\nДолг игрокам (сумма балансов): {fmt(b['liab'])} $ ({b['n']} игроков)\n"
-        f"Пополнено всего: {fmt(t['dep'])} $\nВыведено и в заявках: {fmt(t['wd'])} $\n"
-        f"Заявок ждут выплаты: {w['n']} на {fmt(w['s'])} $\n\n"
-        f"Ваш результат, если все выведут баланс сейчас: {fmt(net)} $")
+        f"🏦 Банк\n\nДолг игрокам (сумма балансов): {fmt(b['liab'])} ⭐ ({b['n']} игроков)\n"
+        f"Пополнено всего: {fmt(t['dep'])} ⭐\nВыведено и в заявках: {fmt(t['wd'])} ⭐\n"
+        f"Заявок ждут выплаты: {w['n']} на {fmt(w['s'])} ⭐\n\n"
+        f"Ваш результат, если все выведут баланс сейчас: {fmt(net)} ⭐")
 
 
 ADMIN_STATE = {}                 # uid -> "give" | "take" | "info"
@@ -1891,8 +1932,8 @@ async def admin_player_card(target):
     return (f"👤 {html.escape(r['full_name'] or '—')}"
             + (f" ({html.escape(r['nick'])})" if r["nick"] else "") + "\n"
             f"🆔 <code>{r['id']}</code>\n🕒 Регистрация: {r['created']:%d.%m.%Y}\n\n"
-            f"💰 Баланс: {fmt(r['balance'])} $\n📊 Оборот: {fmt(r['turnover'])} $\n"
-            f"📥 Пополнений: {fmt(r['dep'])} $\n🎁 Бонусов: {fmt(r['bonus_total'])} $\n"
+            f"💰 Баланс: {fmt(r['balance'])} ⭐\n📊 Оборот: {fmt(r['turnover'])} ⭐\n"
+            f"📥 Пополнений: {fmt(r['dep'])} ⭐\n🎁 Бонусов: {fmt(r['bonus_total'])} ⭐\n"
             f"👥 Рефералов: {r['refs']}" + (f"\n🔗 Пригласил: {r['referrer']}" if r["referrer"] else ""))
 
 
@@ -1901,9 +1942,9 @@ async def admin_do(m: Message, kind, target, cents):
     if bal is None:
         return await m.answer("❌ Игрок с таким ID не найден (он должен хотя бы раз запустить бота)")
     if not ok:
-        return await m.answer(f"❌ Недостаточно средств у игрока (баланс {fmt(bal)} $)")
+        return await m.answer(f"❌ Недостаточно средств у игрока (баланс {fmt(bal)} ⭐)")
     sign = "+" if kind == "give" else "−"
-    await m.answer(f"✅ {target}: {sign}{fmt(cents)} $\n👛 Баланс: {fmt(bal)} $",
+    await m.answer(f"✅ {target}: {sign}{fmt(cents)} ⭐\n👛 Баланс: {fmt(bal)} ⭐",
                    reply_markup=admin_kb())
     if kind == "give":                               # уведомляем игрока
         try:
@@ -2122,7 +2163,7 @@ async def poll_kb(poll_id, options):
     counts = dict(await pool.fetch(
         "SELECT choice, count(*) FROM poll_votes WHERE poll_id=$1 GROUP BY choice", poll_id))
     return InlineKeyboardMarkup(inline_keyboard=[
-        [ib(f"{fmt(c)} $ × {n} чел. — {counts.get(i, 0)}", f"vote:{poll_id}:{i}")]
+        [ib(f"{fmt(c)} ⭐ × {n} чел. — {counts.get(i, 0)}", f"vote:{poll_id}:{i}")]
         for i, (c, n) in enumerate(options)])
 
 
@@ -2176,7 +2217,7 @@ async def poll_input(m: Message):
         return await m.answer("Нужно от 2 до 5 строк вида: сумма количество", parse_mode=None)
     ADMIN_STATE.pop(m.from_user.id, None)
     POLL_DRAFT[m.from_user.id] = m.text
-    preview = "\n".join(f"{fmt(c)} $ × {n} = {fmt(c * n)} $" for c, n in options)
+    preview = "\n".join(f"{fmt(c)} ⭐ × {n} = {fmt(c * n)} ⭐" for c, n in options)
     await m.answer(preview, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
         [ib("✅ Разослать игрокам", "poll:send"), ib("❌ Отмена", "poll:cancel")]]))
 
@@ -2223,12 +2264,12 @@ async def poll_nav(c: CallbackQuery):
         code = await create_check(uid, cents, n)
         if not code:
             await pool.execute("UPDATE polls SET active=TRUE WHERE id=$1", row["id"])
-            return await say(f"Не хватает баланса: нужно {fmt(cents * n)} $. "
+            return await say(f"Не хватает баланса: нужно {fmt(cents * n)} ⭐. "
                              "Выдайте себе через «Выдать валюту» и нажмите «Завершить» снова.")
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-            text=f"Получить {fmt(cents)} $", url=await check_link(code))]])
+            text=f"Получить {fmt(cents)} ⭐", url=await check_link(code))]])
         report = await send_to_users(
-            f"🏁 Победил чек: {fmt(cents)} $ × {n} активаций. Кто успел, тот получил!", kb)
+            f"🏁 Победил чек: {fmt(cents)} ⭐ × {n} активаций. Кто успел, тот получил!", kb)
         await say(report)
 
 
@@ -2264,12 +2305,12 @@ async def tour_text(lang):
     ru = lang == "ru"
     head = "🏆 Турнир недели по обороту" if ru else "🏆 Weekly wagering tournament"
     if prizes:
-        head += ("\nПризы: " if ru else "\nPrizes: ") + " / ".join(f"{fmt(p)} $" for p in prizes)
+        head += ("\nПризы: " if ru else "\nPrizes: ") + " / ".join(f"{fmt(p)} ⭐" for p in prizes)
         head += ("\nИтоги в понедельник после 00:00 UTC" if ru
                  else "\nResults on Monday after 00:00 UTC")
     else:
         head += "\nПризы пока не назначены" if ru else "\nNo prizes set yet"
-    lines = [f"{i}. {html.escape(public_name(r, lang))}: {fmt(r['total'])} $"
+    lines = [f"{i}. {html.escape(public_name(r, lang))}: {fmt(r['total'])} ⭐"
              for i, r in enumerate(rows, 1)]
     return head + "\n\n" + ("\n".join(lines) or ("Пока нет ставок" if ru else "No bets yet"))
 
@@ -2299,10 +2340,10 @@ async def pay_tournament():
         await set_setting(conn, "tour_week", start.date().isoformat())
     report = ["🏆 Турнир завершён"]
     for place, (r, prize) in enumerate(winners, 1):
-        report.append(f"{place}. {r['user_id']}: +{fmt(prize)} $")
+        report.append(f"{place}. {r['user_id']}: +{fmt(prize)} ⭐")
         try:
             await bot.send_message(r["user_id"],
-                                   f"🏆 Турнир недели: место {place}, приз {fmt(prize)} $")
+                                   f"🏆 Турнир недели: место {place}, приз {fmt(prize)} ⭐")
         except Exception as e:
             logging.info("tournament notify failed: %s", e)
     await bot.send_message(ADMIN_ID, "\n".join(report) if winners else "🏆 Неделя без участников")
@@ -2339,8 +2380,8 @@ async def stats_nav(c: CallbackQuery):
             f"📊 Статистика\n\nИгроков: {r['users']}\n"
             f"Новых за 24 ч / 7 дней: {r['new1']} / {r['new7']}\n"
             f"Играли за 24 ч / 7 дней: {r['act1']} / {r['act7']}\n"
-            f"Оборот за 24 ч: {fmt(r['turn1'])} $\n"
-            f"Баланс всех игроков: {fmt(r['bal'])} $\nЧатов: {r['chats']}",
+            f"Оборот за 24 ч: {fmt(r['turn1'])} ⭐\n"
+            f"Баланс всех игроков: {fmt(r['bal'])} ⭐\nЧатов: {r['chats']}",
             reply_markup=admin_kb())
     AWAIT_NICK.discard(uid)
     CHECK_STATE.pop(uid, None)
@@ -2874,7 +2915,7 @@ async def screen_chat_top(ev, uid):
         "ORDER BY t DESC, n DESC LIMIT 10")
     if rows:
         lines = [f"{MEDALS[i]} {html.escape((r['title'] or str(r['chat_id']))[:30])} — "
-                 f"{fmt(r['t'])} $ · 👥 {r['n']}" for i, r in enumerate(rows)]
+                 f"{fmt(r['t'])} ⭐ · 👥 {r['n']}" for i, r in enumerate(rows)]
         text = T(lang, "ctop_title") + "\n\n" + "\n".join(lines)
     else:
         text = T(lang, "ctop_empty")
@@ -2939,7 +2980,7 @@ async def on_new_members(m: Message):
 # ---------- бонус спин (раз в сутки) ----------
 SPIN_COOLDOWN = timedelta(hours=24)
 # значение 🎰 -> (название, приз в центах)
-SPIN_PRIZES = {43: ("🍋🍋🍋", 100), 22: ("🍇🍇🍇", 200), 1: ("🅱️🅱️🅱️ BAR", 500), 64: ("7️⃣7️⃣7️⃣", 1000)}
+SPIN_PRIZES = {43: ("🍋🍋🍋", 5000), 22: ("🍇🍇🍇", 10000), 1: ("🅱️🅱️🅱️ BAR", 25000), 64: ("7️⃣7️⃣7️⃣", 50000)}
 
 
 def fmt_left(td) -> str:
@@ -3033,9 +3074,9 @@ async def live_post(uid, gkey, name, stake, won, prize=0, x=None):
         who = html.escape(public_name(r, "ru"))
         head = f"{GAMES[gkey]['emoji']} <b>{html.escape(name)}</b>\n👤 {who}\n"
         if won:
-            body = f"💵 Ставка: {fmt(stake)} $ → ✅ <b>+{fmt(prize)} $</b> (x{x:g})"
+            body = f"💵 Ставка: {fmt(stake)} ⭐ → ✅ <b>+{fmt(prize)} ⭐</b> (x{x:g})"
         else:
-            body = f"💵 Ставка: {fmt(stake)} $ → ❌ проигрыш"
+            body = f"💵 Ставка: {fmt(stake)} ⭐ → ❌ проигрыш"
         live_push(head + body)
     except Exception:
         logging.exception("live_post failed")
@@ -3234,6 +3275,97 @@ async def demo_money_text(m: Message):
 
 
 # ---------- служебные команды (админ) ----------
+# ---------- модели NFT-подарков (добавляет админ) ----------
+MARKETAPP_TOKEN = os.environ.get("MARKETAPP_TOKEN", "")
+NFT_SQL = ("CREATE TABLE IF NOT EXISTS nft_models(id SERIAL PRIMARY KEY, gift TEXT NOT NULL, "
+           "model TEXT NOT NULL, UNIQUE(gift, model))")
+
+
+def nft_url(gift: str, model: str, ext: str) -> str:
+    return f"https://api.changes.tg/model/{quote(gift, safe='')}/{quote(model, safe='')}.{ext}"
+
+
+def nft_key(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+async def market_get(path: str):
+    async with http.get("https://api.marketapp.org/v1/collections/" + path,
+                        headers={"Authorization": MARKETAPP_TOKEN},
+                        timeout=aiohttp.ClientTimeout(total=20)) as r:
+        if r.status != 200:
+            raise ValueError(f"MarketApp ответил {r.status}")
+        return await r.json()
+
+
+async def market_models(gift: str) -> list:
+    """Все модели подарка по данным MarketApp."""
+    if not MARKETAPP_TOKEN:
+        raise ValueError("не задан MARKETAPP_TOKEN")
+    cols = await market_get("gifts/")
+    col = next((c for c in cols if nft_key(c["name"]) in (nft_key(gift), nft_key(gift) + "s")), None)
+    if not col:
+        raise ValueError("такого подарка на MarketApp нет")
+    attrs = (await market_get(col["address"] + "/attributes/"))["attributes"]
+    return [v["value"] for a in attrs if a["trait_type"].lower() == "model" for v in a["values"]]
+
+
+@dp.message(Command("nftadd"), F.chat.type == "private")
+async def nft_add(m: Message, command: CommandObject):
+    if not is_admin(m.from_user.id):
+        return
+    gift, _, models = (command.args or "").partition("|")
+    gift = gift.strip()
+    if not gift:
+        return await m.answer("/nftadd Подарок | Модель, Модель\n/nftadd Подарок — список моделей", parse_mode=None)
+    models = [x.strip() for x in models.split(",") if x.strip()]
+    try:
+        if not models:
+            found = await market_models(gift)
+            text = f"Модели {gift}:\n" + "\n".join(found)
+            return await m.answer(text[:4000], parse_mode=None)
+        out = []
+        for model in models[:20]:
+            async with http.get(nft_url(gift, model, "png"), timeout=aiohttp.ClientTimeout(total=20)) as r:
+                if r.status != 200 or not r.content_type.startswith("image/"):
+                    out.append(f"❌ {model}: не найдена, проверьте написание")
+                    continue
+            await pool.execute("INSERT INTO nft_models(gift,model) VALUES($1,$2) ON CONFLICT DO NOTHING",
+                               gift, model)
+            out.append(f"✅ {gift} | {model}")
+        await m.answer("\n".join(out), parse_mode=None)
+    except Exception as e:
+        logging.warning("nftadd: %r", e)
+        await m.answer(f"❌ {e or type(e).__name__}", parse_mode=None)
+
+
+@dp.message(Command("nftdel"), F.chat.type == "private")
+async def nft_del(m: Message, command: CommandObject):
+    if not is_admin(m.from_user.id):
+        return
+    num = (command.args or "").strip()
+    res = "0"
+    if num.isdigit() and len(num) < 10:
+        res = await pool.execute("DELETE FROM nft_models WHERE id=$1", int(num))
+    await m.answer("Удалено" if res.endswith("1") else "Не найдено. Список: /nftlist")
+
+
+@dp.message(Command("nftlist"), F.chat.type == "private")
+async def nft_list(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    rows = await pool.fetch("SELECT id,gift,model FROM nft_models ORDER BY gift,model LIMIT 60")
+    await m.answer("\n".join(f"{r['gift']} | {r['model']}: /nftdel {r['id']}" for r in rows) or "Пусто",
+                   parse_mode=None)
+
+
+async def webapp_nft(request: web.Request):
+    rows = await pool.fetch("SELECT gift,model FROM nft_models ORDER BY gift,model")
+    return web.json_response([{"name": r["gift"], "model": r["model"],
+                               "img": nft_url(r["gift"], r["model"], "png"),
+                               "anim": nft_url(r["gift"], r["model"], "json")} for r in rows])
+
+
 @dp.message(Command("test"))
 async def test(m: Message, command: CommandObject):
     """/test ⚽ — бросок + значение value (для сопоставления с анимацией)."""
@@ -3363,27 +3495,42 @@ async def keepalive_loop():
 
 
 # ---------- мини-апп ----------
+WEBAPP_WHY = ""                  # причина последнего отказа, показывается в мини-аппе
+
+
 def webapp_user(init_data: str):
-    """ID из initData, если подпись Telegram верна и данным меньше суток."""
+    """ID из initData, если подпись сделана нашим токеном и данным меньше суток."""
+    global WEBAPP_WHY
+
+    def fail(why):
+        global WEBAPP_WHY
+        WEBAPP_WHY = why
+        logging.warning("miniapp: %s", why)
+
     if not init_data:
-        logging.warning("miniapp: initData пустой (открыто не из бота или клиент его не передаёт)")
-        return None
+        return fail("нет данных входа")
     try:
         data = dict(parse_qsl(init_data, strict_parsing=True))
         sign = data.pop("hash")
-        check = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
-        key = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
-        good = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(good, sign):
-            logging.warning("miniapp: подпись не совпала, поля: %s", sorted(data))
-            return None
+        # форк может подписывать не так, как Telegram; любой вариант требует токен бота
+        raw = dict(p.split("=", 1) for p in init_data.split("&"))
+        raw.pop("hash", None)
+        token = TOKEN.encode()
+        keys = (hmac.new(b"WebAppData", token, hashlib.sha256).digest(),
+                hmac.new(token, b"WebAppData", hashlib.sha256).digest(),
+                hashlib.sha256(token).digest())
+        for fields in (data, raw, {k: v for k, v in data.items() if k != "signature"}):
+            check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items())).encode()
+            if any(hmac.compare_digest(hmac.new(k, check, hashlib.sha256).hexdigest(), sign)
+                   for k in keys):
+                break
+        else:
+            return fail("подпись не совпала")
         if time.time() - int(data["auth_date"]) > 86400:
-            logging.warning("miniapp: initData старше суток, переоткройте приложение")
-            return None
+            return fail("данные старше суток")
         return int(json.loads(data["user"])["id"])
     except (ValueError, KeyError, TypeError) as e:
-        logging.warning("miniapp: не разобрал initData: %r", e)
-        return None
+        return fail(f"неверный формат: {type(e).__name__}")
 
 
 async def webapp_play(request: web.Request):
@@ -3403,7 +3550,7 @@ async def webapp_play(request: web.Request):
         return web.json_response({"error": "Неверный запрос"})
     if uid is None:              # исходы показываем, но баланс и ставки недоступны
         return web.json_response({
-            "error": "Откройте приложение из бота", "throws": game["max_throws"],
+            "error": f"Вход не прошёл: {WEBAPP_WHY}", "throws": game["max_throws"],
             "bets": [{"name": name, "x": round(mult(gkey, n, i) * (1 - COMMISSION), 2)}
                      for i, (name, _) in enumerate(outs)]})
     if not is_admin(uid) and await missing_channels(uid):
@@ -3417,7 +3564,7 @@ async def webapp_play(request: web.Request):
         total, out = u["bet"] * n, {}
         if pick is not None:
             if total > MAX_BET_C:
-                return web.json_response({"error": f"Максимальная сумма ставки: {fmt(MAX_BET_C)} $"})
+                return web.json_response({"error": f"Максимальная сумма ставки: {fmt(MAX_BET_C)} ⭐"})
             x = mult(gkey, n, pick)
             gross = round(total * x)
             prize = gross - round(gross * COMMISSION)
@@ -3478,6 +3625,15 @@ async def fetch_anim():
         client = TelegramClient(MemorySession(), int(api_id), api_hash)
         await client.start(bot_token=os.environ.get("ANIM_BOT_TOKEN") or TOKEN)
         try:
+            if not (ANIM_DIR / "star.tgs").exists():
+                emo = await client(functions.messages.GetStickerSetRequest(
+                    stickerset=types.InputStickerSetAnimatedEmoji(), hash=0))
+                docs = {d.id: d for d in emo.documents}
+                for p in emo.packs:
+                    if p.emoticon.rstrip("\ufe0f") == "⭐":
+                        await client.download_media(docs[p.documents[0]],
+                                                    file=str(ANIM_DIR / "star.tgs"))
+                        break
             for gkey, game in GAMES.items():
                 names = anim_names(gkey)
                 if all((ANIM_DIR / f"{x}.tgs").exists() for x in names):
@@ -3493,12 +3649,35 @@ async def fetch_anim():
         logging.exception("не удалось скачать анимации")
 
 
+async def migrate_to_stars():
+    """Один раз переводит все суммы из центов в звёзды (100 единиц = 1 ⭐)."""
+    k = 100 // OLD_STAR_C
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute("LOCK TABLE settings IN EXCLUSIVE MODE")
+        if await conn.fetchval("SELECT 1 FROM settings WHERE key='unit_stars'"):
+            return
+        cols = ("balance", "turnover", "bonus_total", "rb_units", "ref_units",
+                "ref_claimed", "rl_turn", "wk_turn", "mo_turn")
+        await conn.execute(f"UPDATE users SET {', '.join(f'{c} = {c} * {k}' for c in cols)}, "
+                           f"bet = GREATEST(100, ROUND(bet * {k} / 100.0) * 100)")
+        await conn.execute("ALTER TABLE users ALTER COLUMN bet SET DEFAULT 1000")
+        for table in ("tx", "withdrawals", "checks", "invoices", "star_payments"):
+            await conn.execute(f"UPDATE {table} SET amount = amount * {k}")
+        prizes = await conn.fetchval("SELECT value FROM settings WHERE key='tour_prizes'")
+        if prizes:
+            await set_setting(conn, "tour_prizes", " ".join(str(int(x) * k) for x in prizes.split()))
+        await conn.execute("INSERT INTO settings VALUES('unit_stars', '1')")
+        logging.info("база переведена в звёзды, коэффициент %s", k)
+
+
 async def on_startup(app: web.Application):
     global pool, http
     pool = await asyncpg.create_pool(DATABASE_URL, min_size=0, max_size=5,
                                      max_inactive_connection_lifetime=60,
                                      statement_cache_size=0)
     await pool.execute(SCHEMA)
+    await pool.execute(NFT_SQL)
+    await migrate_to_stars()
     http = aiohttp.ClientSession()
     await seed_channels()
     try:                                            # меню команд не критично для работы
@@ -3537,8 +3716,11 @@ async def on_shutdown(app: web.Application):
 def main():
     app = web.Application()
     app.router.add_get("/", lambda r: web.Response(text="ok"))   # health check
-    app.router.add_get("/app", lambda r: web.FileResponse(Path(__file__).with_name("webapp.html")))
+    app.router.add_get("/app", lambda r: web.FileResponse(
+        Path(__file__).with_name("webapp.html"), headers={"Cache-Control": "no-store"}))
     app.router.add_post("/api/play", webapp_play)
+    app.router.add_get("/api/nft", webapp_nft)
+    app.router.add_post("/api/withdraw", webapp_withdraw)
     ANIM_DIR.mkdir(exist_ok=True)
     app.router.add_static("/anim/", ANIM_DIR)
     app.router.add_get("/checkimg/{cents}_{n}.jpg", check_image_handler)
