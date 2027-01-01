@@ -1382,6 +1382,45 @@ async def nft_send(m: Message):
     await m.answer(text, parse_mode=None)
 
 
+async def nft_scan(chat_id: int, conn_id: str, player: int, start: int):
+    """Перебирает номера сообщений от свежих к старым, пока сервер не передаст NFT."""
+    errors = {}
+    async with AUTO_LOCK:
+        for n in range(start, max(start - 60, 0), -1):
+            try:
+                await raw_api("transferGift", business_connection_id=conn_id,
+                              owned_gift_id=str(n), new_owner_chat_id=player)
+                return await notify(chat_id, f"✅ Сервер принял передачу, ID {n}. Проверьте, что дошло",
+                                    parse_mode=None)
+            except RuntimeError as e:
+                # STARGIFT_INVALID: по этому номеру подарка нет, ищем дальше
+                errors.setdefault(str(e), n)
+                if "STARGIFT" not in str(e):
+                    return await notify(chat_id, f"Стоп на ID {n}: {e}", parse_mode=None)
+            except Exception as e:      # мог уйти: дальше не перебираем
+                return await notify(chat_id, f"Стоп на ID {n}: {type(e).__name__}. Проверьте подарки",
+                                    parse_mode=None)
+            await asyncio.sleep(0.5)
+    found = "\n".join(f"{e} (например, ID {n})" for e, n in errors.items())
+    await notify(chat_id, f"Не найдено. Ответы сервера:\n{found}", parse_mode=None)
+
+
+@dp.message(F.chat.type == "private", F.text.regexp(r"^/nftfind(\s|$)"))
+async def nft_find(m: Message):
+    """/nftfind <id игрока>: ищет ID подарка перебором и сразу передаёт."""
+    if not is_admin(m.from_user.id):
+        return
+    args = m.text.split()[1:]
+    if len(args) != 1 or not args[0].isdigit():
+        return await m.answer("Формат: /nftfind ID_игрока", parse_mode=None)
+    conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
+    last = await pool.fetchval("SELECT value FROM settings WHERE key='biz_last_msg'")
+    if not conn_id or not last:
+        return await m.answer("Сначала напишите любое сообщение на аккаунт с NFT", parse_mode=None)
+    await m.answer(f"Ищу от номера {last}, это до минуты", parse_mode=None)
+    auto_start(nft_scan(m.chat.id, conn_id, int(args[0]), int(last)))
+
+
 @dp.message(F.chat.type == "private", F.text == "/nftdebug")
 async def nft_debug(m: Message):
     """Что сервер отвечает про подключённый аккаунт и его подарки."""
@@ -1800,6 +1839,8 @@ async def nft_watch(request: web.Request, handler):
             if msg:
                 # в лог только названия полей, без текста переписки
                 logging.info("business_message: %s", ", ".join(msg))
+                async with pool.acquire() as conn:    # нужен для /nftfind
+                    await set_setting(conn, "biz_last_msg", str(msg["message_id"]))
                 await remember_nft(msg)
         except Exception:
             logging.exception("не удалось разобрать business_message")
