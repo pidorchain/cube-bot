@@ -3948,6 +3948,66 @@ async def do_rocket(uid, u, act, body, client, out):
             data["fair"] = {"kind": "rocket", "seed": r["seed"], "hash": sha(r["seed"]), "client": words}
 
 
+async def webapp_social(request: web.Request):
+    """Топ и чеки для мини-приложения."""
+    try:
+        body = await request.json()
+        uid = webapp_user(body["initData"])
+        act = str(body["act"])
+    except (ValueError, KeyError, TypeError):
+        return web.json_response({"error": "Неверный запрос"})
+    if uid is None:
+        return web.json_response({"error": f"Вход не прошёл: {WEBAPP_WHY}"})
+    if not is_admin(uid) and await missing_channels(uid):
+        return web.json_response({"error": "Сначала подпишитесь на канал (напишите боту /start)"})
+    out = {}
+    async with LOCKS[uid]:
+        u = await get_user(uid)
+        lang = u["lang"]
+        if act == "top":
+            period = body.get("period")
+            if period not in ("all", "today", "yday", "week", "month"):
+                period = "all"
+            rows = await top_rows(period)
+            users = await pool.fetch("SELECT id, name_mode, nick, full_name FROM users "
+                                     "WHERE id = ANY($1::bigint[])", [i for i, _ in rows])
+            names = {r["id"]: public_name(r, lang) for r in users}
+            mine, place = await top_me(period, uid)
+            out["rows"] = [{"name": names.get(i) or T(lang, "top_anon"), "sum": fmt_big(t)}
+                           for i, t in rows]
+            out["me"] = {"sum": fmt_big(mine), "place": place}
+        elif act == "create":
+            amount, n = body.get("amount"), body.get("n")
+            if (type(amount) is not int or type(n) is not int
+                    or not CHECK_MIN_C <= amount <= CHECK_MAX_C or not 1 <= n <= CHECK_MAX_N):
+                return web.json_response({"error": f"Сумма от {fmt(CHECK_MIN_C)} до {fmt(CHECK_MAX_C)} ⭐, "
+                                                   f"активаций от 1 до {CHECK_MAX_N}"})
+            if not await create_check(uid, amount, n):
+                return web.json_response({"error": "Не хватает баланса"})
+            out["ok"] = "Чек создан"
+        elif act == "claim":
+            code = str(body.get("code", "")).strip().split("start=C")[-1]
+            res = await activate_check(uid, code)
+            if res[0] != "ok":
+                msg = {"gone": "Чек не найден или закончился", "used": "Вы уже активировали этот чек",
+                       "own": "Свой чек активировать нельзя"}
+                return web.json_response({"error": msg[res[0]]})
+            out["ok"] = f"Получено {fmt(res[1])} ⭐"
+        elif act == "revoke":
+            back = await revoke_check(uid, str(body.get("code", "")))
+            if not back:
+                return web.json_response({"error": "Отзывать нечего"})
+            out["ok"] = f"Возвращено {fmt(back)} ⭐"
+        if act != "top":
+            mine = await pool.fetch("SELECT code, amount, total, used FROM checks "
+                                    "WHERE creator=$1 AND status='active'", uid)
+            out["checks"] = [{"code": c["code"], "link": await check_link(c["code"]),
+                              "amount": fmt(c["amount"]), "used": c["used"], "total": c["total"]}
+                             for c in mine]
+            out["balance"] = fmt((await get_user(uid))["balance"])
+    return web.json_response(out)
+
+
 async def webapp_extra(request: web.Request):
     try:
         body = await request.json()
@@ -4148,52 +4208,78 @@ def anim_names(game):
 APP_EMOJI = {"rocket": "🚀", "arena": "⚔️", "upgrade": "💎", "mines": "💣", "slots": "🎰", "dice": "🎲", "soccer": "⚽", "basket": "🏀", "darts": "🎯", "bowl": "🎳", "tree": "🎄", "gift": "🎁", "boom": "💥"}
 
 
-async def fetch_anim():
+async def _save_anim(client, doc, path):
+    """Качает во временный файл, чтобы после обрыва не остался битый .tgs."""
+    tmp = path.with_suffix(".part")
+    await client.download_media(doc, file=str(tmp))
+    tmp.replace(path)
+
+
+async def _fetch_anim_once():
     """Скачивает анимации через MTProto. Нужны API_ID и API_HASH с my.telegram.org."""
     api_id, api_hash = os.environ.get("API_ID"), os.environ.get("API_HASH")
     if not (api_id and api_hash):
         logging.warning("API_ID/API_HASH не заданы: мини-апп покажет свои SVG-анимации")
         return
+    from telethon import TelegramClient, functions, types
+    from telethon.sessions import MemorySession
+    client = TelegramClient(MemorySession(), int(api_id), api_hash)
+    await client.start(bot_token=os.environ.get("ANIM_BOT_TOKEN") or TOKEN)
     try:
-        from telethon import TelegramClient, functions, types
-        from telethon.sessions import MemorySession
-        client = TelegramClient(MemorySession(), int(api_id), api_hash)
-        await client.start(bot_token=os.environ.get("ANIM_BOT_TOKEN") or TOKEN)
+        if not (ANIM_DIR / "star.tgs").exists():
+            emo = await client(functions.messages.GetStickerSetRequest(
+                stickerset=types.InputStickerSetAnimatedEmoji(), hash=0))
+            docs = {d.id: d for d in emo.documents}
+            for p in emo.packs:
+                if p.emoticon.rstrip("\ufe0f") == "⭐":
+                    await _save_anim(client, docs[p.documents[0]], ANIM_DIR / "star.tgs")
+                    break
+        # анимированные эмодзи Telegram для карточек мини-апп (anim/e_*.tgs)
+        want = {k: v for k, v in APP_EMOJI.items() if not (ANIM_DIR / f"e_{k}.tgs").exists()}
+        if want:
+            emo = await client(functions.messages.GetStickerSetRequest(
+                stickerset=types.InputStickerSetAnimatedEmoji(), hash=0))
+            docs = {d.id: d for d in emo.documents}
+            found = {x.emoticon.rstrip("\ufe0f"): x.documents[0] for x in emo.packs}
+            for key, char in want.items():
+                if doc_id := found.get(char.rstrip("\ufe0f")):
+                    await _save_anim(client, docs[doc_id], ANIM_DIR / f"e_{key}.tgs")
+                else:
+                    logging.info("нет анимированного эмодзи %s", char)
+        # мечи арены: ⚔️ берём из кастомных эмодзи по ID (переменная ARENA_EMOJI_ID)
+        sword_id = os.environ.get("ARENA_EMOJI_ID", "").strip()
+        if sword_id.isdigit() and not (ANIM_DIR / "e_arena.tgs").exists():
+            found = await client(functions.messages.GetCustomEmojiDocumentsRequest(
+                document_id=[int(sword_id)]))
+            if found and found[0].mime_type == "application/x-tgsticker":
+                await _save_anim(client, found[0], ANIM_DIR / "e_arena.tgs")
+            else:
+                logging.warning("ARENA_EMOJI_ID: нужен анимированный .tgs эмодзи")
+        for gkey, game in GAMES.items():
+            names = anim_names(gkey)
+            if all((ANIM_DIR / f"{x}.tgs").exists() for x in names):
+                continue
+            pack = await client(functions.messages.GetStickerSetRequest(
+                stickerset=types.InputStickerSetDice(game["emoji"]), hash=0))
+            for name, doc in zip(names, pack.documents):
+                await _save_anim(client, doc, ANIM_DIR / f"{name}.tgs")
+            logging.info("anim %s: %s файлов", gkey, len(pack.documents))
+    finally:
+        await client.disconnect()
+
+
+async def fetch_anim():
+    """Повторяет загрузку, пока не получится. Уже скачанные файлы пропускаются."""
+    delay = 30
+    while True:
         try:
-            if not (ANIM_DIR / "star.tgs").exists():
-                emo = await client(functions.messages.GetStickerSetRequest(
-                    stickerset=types.InputStickerSetAnimatedEmoji(), hash=0))
-                docs = {d.id: d for d in emo.documents}
-                for p in emo.packs:
-                    if p.emoticon.rstrip("\ufe0f") == "⭐":
-                        await client.download_media(docs[p.documents[0]],
-                                                    file=str(ANIM_DIR / "star.tgs"))
-                        break
-            # анимированные эмодзи Telegram для карточек мини-апп (anim/e_*.tgs)
-            want = {k: v for k, v in APP_EMOJI.items() if not (ANIM_DIR / f"e_{k}.tgs").exists()}
-            if want:
-                emo = await client(functions.messages.GetStickerSetRequest(
-                    stickerset=types.InputStickerSetAnimatedEmoji(), hash=0))
-                docs = {d.id: d for d in emo.documents}
-                found = {x.emoticon.rstrip("\ufe0f"): x.documents[0] for x in emo.packs}
-                for key, char in want.items():
-                    if doc_id := found.get(char.rstrip("\ufe0f")):
-                        await client.download_media(docs[doc_id], file=str(ANIM_DIR / f"e_{key}.tgs"))
-                    else:
-                        logging.info("нет анимированного эмодзи %s", char)
-            for gkey, game in GAMES.items():
-                names = anim_names(gkey)
-                if all((ANIM_DIR / f"{x}.tgs").exists() for x in names):
-                    continue
-                pack = await client(functions.messages.GetStickerSetRequest(
-                    stickerset=types.InputStickerSetDice(game["emoji"]), hash=0))
-                for name, doc in zip(names, pack.documents):
-                    await client.download_media(doc, file=str(ANIM_DIR / f"{name}.tgs"))
-                logging.info("anim %s: %s файлов", gkey, len(pack.documents))
-        finally:
-            await client.disconnect()
-    except Exception:
-        logging.exception("не удалось скачать анимации")
+            return await _fetch_anim_once()
+        except Exception as e:
+            # Telegram при FloodWait сам говорит, сколько секунд ждать
+            wait = max(delay, getattr(e, "seconds", 0) + 5)
+            logging.exception("не удалось скачать анимации, повтор через %s с", wait)
+            await asyncio.sleep(wait)
+            delay = min(delay * 2, 1800)
 
 
 async def migrate_to_stars():
@@ -4277,6 +4363,7 @@ def main():
     app.router.add_post("/api/play", webapp_play)
     app.router.add_get("/api/nft", webapp_nft)
     app.router.add_post("/api/g", webapp_extra)
+    app.router.add_post("/api/social", webapp_social)
     app.router.add_post("/api/withdraw", webapp_withdraw)
     ANIM_DIR.mkdir(exist_ok=True)
     app.router.add_static("/anim/", ANIM_DIR)

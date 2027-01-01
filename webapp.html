@@ -77,9 +77,16 @@ nav .mid{background:#1e88ff;color:#fff;margin-top:-18px;border-radius:24px}nav .
 <label>Ваше слово (меняет результат)<input id="fclient" maxlength="32"></label>
 <div id="fres">Сыграйте раунд, и здесь появится проверка.</div></details>
 </main>
+<main id="top" hidden><div class="title"><button class="link" onclick="tab(0)">‹ Назад</button><h2>Топ</h2><span></span></div>
+<select id="period" onchange="loadTop()"><option value="all">За всё время</option><option value="today">Сегодня</option><option value="yday">Вчера</option><option value="week">Неделя</option><option value="month">Месяц</option></select>
+<div class="card" id="toplist"></div></main>
+<main id="checks" hidden><div class="title"><button class="link" onclick="tab(0)">‹ Назад</button><h2>Чеки</h2><span></span></div>
+<div class="card"><input id="ckamount" inputmode="decimal" placeholder="Сумма одной активации, ⭐"><input id="ckn" inputmode="numeric" placeholder="Количество активаций"><button class="main" id="ckmake">Создать чек</button></div>
+<div class="card"><input id="ckcode" placeholder="Ссылка или код чека"><button class="main" id="ckclaim">Активировать</button></div>
+<p id="ckmsg" aria-live="polite"></p><div id="cklist"></div></main>
 <main id="hist" hidden><h2>История</h2><div class="card" id="list">Пока пусто</div></main>
 <main id="nft" hidden><h2>Инвентарь</h2><p id="nftmsg"></p><div id="nfts"></div></main>
-<nav><button onclick="tab(1)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2"/></svg><br>История</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button></nav>
+<nav><button onclick="tab(1)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2"/></svg><br>История</button><button onclick="tab(5);loadTop()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 01-8 0zM8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v5M8 20h8"/></svg><br>Топ</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(6);checks({act:'list'})"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14l-3-2-3 2-2-2-3 2-2-2-3 2zM8 9h8M8 13h5"/></svg><br>Чеки</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button></nav>
 <div id="wd" hidden><div><h2>Вывод</h2>
 <input id="sum_in" inputmode="decimal" placeholder="Сумма в звёздах">
 <input id="req" maxlength="200" placeholder="Реквизиты, например @username">
@@ -215,6 +222,15 @@ const GAMES={dice:'🎲',slots:'🎰',soccer:'⚽',basket:'🏀',darts:'🎯',bo
 const EMOJI={rocket:'🚀',arena:'⚔️',upgrade:'💎',mines:'💣',slots:'🎰',dice:'🎲',soccer:'⚽',basket:'🏀',darts:'🎯',bowl:'🎳',tree:'🎄',gift:'🎁',boom:'💥'};
 // меняем обычный эмодзи на анимированный из Telegram, если файл скачан
 async function anim(el,k){
+  if(k=='slots'){ // целый автомат из слоёв: корпус, рычаг, три барабана
+    const p=await Promise.all(['bg','lever','r1_seven','r2_seven','r3_seven'].map(load));
+    if(p.every(Boolean)){
+      const box=document.createElement('div'); box.style.cssText='position:relative;width:100%;height:100%';
+      el.textContent=''; el.classList.add('an'); el.append(box);
+      p.forEach(d=>{const l=document.createElement('div'); l.style.cssText='position:absolute;inset:0'; box.append(l); play(l,d,false)});
+    }
+    return;
+  }
   const d=await load('e_'+k)||(GAMES[k]&&k!='slots'?await load(k+'0'):null);
   if(d){el.textContent=''; el.classList.add('an'); play(el,d,true)}
 }
@@ -226,9 +242,9 @@ const balance=r=>{total=r.total;$('bal').textContent=r.balance;$('stake').textCo
   $('go').textContent='Играть за '+r.total+' ⭐';
   [...$('chips').children].forEach(b=>b.classList.toggle('on',b.dataset.v/100==r.stake))};
 function tab(n){
-  $('home').hidden=n!=0; $('games').hidden=n!=3; $('mini').hidden=n!=4; $('hist').hidden=n!=1; $('nft').hidden=n!=2;
+  $('home').hidden=n!=0; $('games').hidden=n!=3; $('mini').hidden=n!=4; $('hist').hidden=n!=1; $('nft').hidden=n!=2; $('top').hidden=n!=5; $('checks').hidden=n!=6;
   if(n==2) loadNft();
-  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[1,0,2,1,1][n]));
+  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[2,0,4,2,2,1,3][n]));
 }
 function itemCard(n,label,action){
   const el=(t,x)=>{const e=document.createElement(t); if(x) e.textContent=x; return e};
@@ -605,5 +621,32 @@ $('wdsend').onclick=async()=>{
 load('star').then(d=>{if(d){const e=document.querySelector('.usd');e.textContent='';play(e,d,true)}});
 $('go').onclick=go;
 document.querySelectorAll('[data-e]').forEach(e=>anim(e,e.dataset.e)); $('plus').onclick=()=>$('msg').textContent='Демо: пополнение недоступно';
+async function social(data){
+  try{
+    const r=await fetch('api/social',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData,...data})});
+    return await r.json();
+  }catch(e){return {error:'Нет связи с сервером'}}
+}
+const node=(t,x)=>{const e=document.createElement(t); if(x!==undefined) e.textContent=x; return e};
+async function loadTop(){
+  const box=$('toplist'), period=$('period').value; box.textContent='Загрузка…';
+  const r=await social({act:'top',period}); if(period!==$('period').value) return;
+  if(r.error){box.textContent=r.error; return}
+  box.replaceChildren(...r.rows.map((x,i)=>node('p',(i+1)+'. '+x.name+': '+x.sum+' ⭐')),
+    node('p',r.rows.length?'':'Пока пусто'), node('b','Вы: '+r.me.sum+' ⭐, место '+r.me.place));
+}
+async function checks(data){
+  const buttons=[...document.querySelectorAll('#checks button')]; buttons.forEach(b=>b.disabled=true);
+  const r=await social(data); buttons.forEach(b=>b.disabled=false);
+  $('ckmsg').textContent=r.error||r.ok||''; if(r.error) return;
+  $('bal').textContent=r.balance;
+  $('cklist').replaceChildren(...r.checks.map(c=>{
+    const card=node('div'), send=node('button','Отправить'), back=node('button','Отозвать'); card.className='card';
+    send.onclick=()=>tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(c.link));
+    back.onclick=()=>checks({act:'revoke',code:c.code});
+    card.append(node('p',c.amount+' ⭐, активировано '+c.used+' из '+c.total),send,back); return card}));
+}
+$('ckmake').onclick=()=>checks({act:'create',amount:Math.round(parseFloat($('ckamount').value.replace(',','.'))*100),n:Number($('ckn').value)});
+$('ckclaim').onclick=()=>checks({act:'claim',code:$('ckcode').value});
 mode('dice');
 </script>
