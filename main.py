@@ -3608,7 +3608,65 @@ async def nft_prices(gift: str) -> dict:
     return data
 
 
+GIFTS = {}   # id -> {"cents": цена, "emoji": ...}: обычные подарки Telegram
+
+
+async def fetch_gifts():
+    """Список и стикеры подарков берём у официального Bot API: форк может их не знать."""
+    token = os.environ.get("ANIM_BOT_TOKEN") or TOKEN
+    api = f"https://api.telegram.org/bot{token}/"
+    ANIM_DIR.mkdir(exist_ok=True)
+    while True:
+        try:
+            async with http.get(api + "getAvailableGifts") as r:
+                gifts = (await r.json())["result"]["gifts"]
+            for g in gifts:
+                path = ANIM_DIR / f"g_{g['id']}.tgs"
+                if not path.exists():
+                    async with http.get(api + "getFile", params={"file_id": g["sticker"]["file_id"]}) as r:
+                        file_path = (await r.json())["result"]["file_path"]
+                    async with http.get(f"https://api.telegram.org/file/bot{token}/{file_path}") as r:
+                        r.raise_for_status()
+                        path.write_bytes(await r.read())
+                GIFTS[str(g["id"])] = {"cents": g["star_count"] * 100, "emoji": g["sticker"].get("emoji", "🎁")}
+        except Exception as e:
+            # текст ошибки не пишем: в адресе запроса есть токен
+            logging.warning("подарки не загружены: %s", type(e).__name__)
+        await asyncio.sleep(3600 if GIFTS else 60)
+
+
+def gift_card(gid, cents, item=None) -> dict:
+    emoji = GIFTS.get(gid, {}).get("emoji", "🎁")
+    return {"id": item, "gift": gid, "name": f"Подарок {emoji}", "model": "", "emoji": emoji,
+            "cents": cents, "price": fmt(cents), "anim": "g_" + gid}
+
+
+async def do_gift(uid, act, body):
+    if act == "gift_buy":
+        gid = str(body.get("gift"))
+        if gid not in GIFTS:
+            return "Подарок недоступен"
+        cents = GIFTS[gid]["cents"]
+        # без try_take: покупка и продажа не должны крутить оборот и рейкбек
+        async with pool.acquire() as conn, conn.transaction():
+            r = await conn.execute("UPDATE users SET balance = balance - $1 WHERE id=$2 AND balance >= $1", cents, uid)
+            if r != "UPDATE 1":
+                return "Не хватает баланса"
+            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'gift',$2)", uid, -cents)
+            await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,'__gift',$2,$3)", uid, gid, cents)
+    else:
+        item = body.get("item")
+        if type(item) is not int or not 0 < item < 2 ** 31:
+            return "Неверный запрос"
+        cents = await pool.fetchval("DELETE FROM inv WHERE id=$1 AND uid=$2 AND gift='__gift' RETURNING price", item, uid)
+        if not cents:
+            return "Предмет не найден"
+        await add_balance(uid, cents, "gift")
+
+
 async def nft_card(r) -> dict:
+    if r["gift"] == "__gift":
+        return gift_card(r["model"], r["price"], r["id"])
     price = (await nft_prices(r["gift"])).get(nft_key(r["model"]), 0)
     return {"id": r["id"], "name": r["gift"], "model": r["model"], "cents": price,
             "price": fmt(price) if price else None, "img": nft_url(r["gift"], r["model"], "png")}
@@ -3758,8 +3816,11 @@ async def webapp_extra(request: web.Request):
         if act.startswith("a_"):
             if err := await do_arena(uid, u, act, body, client, out):
                 return web.json_response({"error": err})
-        elif act in ("inv", "upgrade"):
-            if not TON_STARS:
+        elif act in ("inv", "upgrade", "gift_buy", "gift_sell"):
+            if act.startswith("gift_"):
+                if err := await do_gift(uid, act, body):
+                    return web.json_response({"error": err})
+            if act == "upgrade" and not TON_STARS:
                 return web.json_response({"error": "Админ не задал курс TON_STARS"})
             if act == "upgrade":
                 try:
@@ -3770,6 +3831,7 @@ async def webapp_extra(request: web.Request):
                     return web.json_response({"error": err})
             out["items"] = [await nft_card(r) for r in
                             await pool.fetch("SELECT * FROM inv WHERE uid=$1 ORDER BY id DESC LIMIT 50", uid)]
+            out["shop"] = [gift_card(g, v["cents"]) for g, v in sorted(GIFTS.items(), key=lambda i: i[1]["cents"])]
             out["targets"] = [await nft_card(r) for r in
                               await pool.fetch("SELECT * FROM nft_models ORDER BY gift,model LIMIT 60")]
         elif act == "start" and not g:
@@ -3993,7 +4055,9 @@ async def on_startup(app: web.Application):
     await pool.execute(SCHEMA)
     await pool.execute(NFT_SQL)
     await pool.execute(FAIR_SQL)
+    await pool.execute("ALTER TABLE inv ADD COLUMN IF NOT EXISTS price BIGINT")
     app["arena_task"] = asyncio.create_task(arena_loop())
+    app["gifts_task"] = asyncio.create_task(fetch_gifts())
     await migrate_to_stars()
     http = aiohttp.ClientSession()
     await seed_channels()

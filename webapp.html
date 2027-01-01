@@ -59,6 +59,7 @@ body{background:linear-gradient(#08102e,#14286e 35%,#0b1030 80%) fixed #0b1030}b
 nav .mid{background:#1e88ff;color:#fff;margin-top:-18px;border-radius:24px}nav .mid.on{background:#1e88ff;color:#fff}
 #zones{display:flex;position:absolute;inset:0}#plist p{display:inline-block;margin:0 6px 8px;font-size:13px;font-weight:700}
 .an{display:inline-block;width:1.15em;height:1.15em;vertical-align:middle}
+#shop{display:grid;grid-template-columns:1fr 1fr;gap:8px}#shop .card{margin:0}#shop small{display:block;color:var(--dim)}.gart{aspect-ratio:1;font-size:64px}#nfts button,#shop button{width:100%;margin-top:6px}
 </style>
 <header><span class="pill"><span id="ava"></span><span id="name">Игрок</span></span>
 <button id="wdopen">Вывести</button>
@@ -77,7 +78,7 @@ nav .mid{background:#1e88ff;color:#fff;margin-top:-18px;border-radius:24px}nav .
 <div id="fres">Сыграйте раунд, и здесь появится проверка.</div></details>
 </main>
 <main id="hist" hidden><h2>История</h2><div class="card" id="list">Пока пусто</div></main>
-<main id="nft" hidden><h2>Инвентарь</h2><p id="nftmsg"></p><div id="nfts"></div></main>
+<main id="nft" hidden><h2>Инвентарь</h2><p id="nftmsg"></p><div id="nfts"></div><h2>Подарки</h2><div id="shop"></div></main>
 <nav><button onclick="tab(1)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2"/></svg><br>История</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button></nav>
 <div id="wd" hidden><div><h2>Вывод</h2>
 <input id="sum_in" inputmode="decimal" placeholder="Сумма в звёздах">
@@ -229,16 +230,30 @@ function tab(n){
   if(n==2) loadNft();
   document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[1,0,2,1,1][n]));
 }
-async function loadNft(){
+function itemCard(n,label,action){
+  const el=(t,x)=>{const e=document.createElement(t); if(x) e.textContent=x; return e};
+  const c=el('div'), art=el(n.img?'img':'div'); c.className='card';
+  if(n.img){art.src=n.img; art.alt=n.name; art.loading='lazy'}
+  else{art.className='gart'; art.textContent=n.emoji;
+    load(n.anim).then(d=>{if(d){art.textContent=''; play(art,d,true)}})}
+  c.append(art,el('b',n.name),el('small',n.model+(n.price?' '+n.price+' ⭐':'')));
+  if(label){const b=el('button',label); b.onclick=action; c.append(b)}
+  return c;
+}
+let giftBusy=false;
+async function loadNft(act,more){
+  if(giftBusy) return; giftBusy=true;
   try{
-    const r=await send('inv');
-    const list=r.items||[];
-    $('nftmsg').textContent=r.error||(list.length?'':'Пока пусто. Выиграйте NFT в апгрейде.');
-    $('nfts').replaceChildren(...list.map(n=>{
-      const c=document.createElement('div'), i=new Image(), b=document.createElement('b'), s=document.createElement('small');
-      c.className='card'; i.src=n.img; i.alt=n.name; i.loading='lazy'; b.textContent=n.name;
-      s.textContent=n.model+(n.price?' · '+n.price+' ⭐':''); c.append(i,b,s); return c}));
-  }catch(e){$('nftmsg').textContent='Нет связи'}
+    const r=await send(act||'inv',more);
+    if(r.error) $('nftmsg').textContent=r.error;
+    else{
+      $('bal').textContent=r.balance;
+      $('nftmsg').textContent=r.items.length?'':'Пока пусто';
+      $('nfts').replaceChildren(...r.items.map(n=>n.gift?itemCard(n,'Продать',()=>loadNft('gift_sell',{item:n.id})):itemCard(n)));
+      $('shop').replaceChildren(...r.shop.map(n=>itemCard(n,'Купить',()=>loadNft('gift_buy',{gift:n.gift}))));
+    }
+  }catch(e){$('nftmsg').textContent='Нет связи, проверьте баланс'}
+  giftBusy=false;
 }
 async function play_(){
   if(busy||sel===null) return; lock(true); $('msg').textContent=''; $('stage').className='';
