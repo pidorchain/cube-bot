@@ -1714,6 +1714,16 @@ async def send_item(r, sent: list):
         offset = page.get("next_offset")
         if not offset:
             break
+    # сервер может не отдавать NFT в списке: берём запомненные из событий о получении
+    listed = {g.get("owned_gift_id") for g in uniques}
+    for row in await pool.fetch("SELECT value FROM settings WHERE key LIKE 'biznft:%'"):
+        g = json.loads(row["value"])
+        if g["owned_gift_id"] in listed:
+            continue
+        uniques.append(g)
+        if (g.get("next_transfer_date", 0) <= time.time()
+                and nft_key(g["gift"].get("base_name", "")) == nft_key(r["gift"])):
+            found.append(g)
     if not found:
         raise Manual(why_not_found(r["gift"], uniques))
     # та же модель, а если её нет, самая дешёвая из этой коллекции
@@ -1727,6 +1737,41 @@ async def send_item(r, sent: list):
     extra = {"star_count": g["transfer_star_count"]} if g.get("transfer_star_count") else {}
     await raw_api("transferGift", business_connection_id=conn_id,
                   owned_gift_id=g["owned_gift_id"], new_owner_chat_id=r["uid"], **extra)
+    await pool.execute("DELETE FROM settings WHERE key=$1", "biznft:" + str(g["owned_gift_id"]))
+
+
+async def remember_nft(msg: dict):
+    """Запоминает NFT, пришедший на подключённый аккаунт, по служебному сообщению о нём."""
+    info = msg.get("unique_gift")
+    if not info or msg.get("from", {}).get("id") != msg.get("chat", {}).get("id"):
+        return                              # не подарок или отправлен нами
+    conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
+    if not conn_id or str(msg.get("business_connection_id")) != conn_id:
+        return
+    name = html.escape(str(info.get("gift", {}).get("base_name", "?")))
+    owned = info.get("owned_gift_id")
+    if not owned:
+        return await notify(ADMIN_ID, f"⚠️ Пришёл NFT {name}, но сервер не передал owned_gift_id")
+    keep = {k: info[k] for k in ("gift", "owned_gift_id", "transfer_star_count", "next_transfer_date") if k in info}
+    keep["type"] = "unique"
+    async with pool.acquire() as conn:
+        await set_setting(conn, f"biznft:{owned}", json.dumps(keep, ensure_ascii=False))
+    await notify(ADMIN_ID, f"📥 Запомнил NFT {name} для автовыдачи")
+
+
+@web.middleware
+async def nft_watch(request: web.Request, handler):
+    if (request.path == WEBHOOK_PATH
+            and request.headers.get("X-Telegram-Bot-Api-Secret-Token") == SECRET):
+        try:
+            msg = (await request.json()).get("business_message")
+            if msg:
+                # в лог только названия полей, без текста переписки
+                logging.info("business_message: %s", ", ".join(msg))
+                await remember_nft(msg)
+        except Exception:
+            logging.exception("не удалось разобрать business_message")
+    return await handler(request)
 
 
 def why_not_found(gift: str, uniques: list) -> str:
@@ -4847,7 +4892,7 @@ async def on_startup(app: web.Application):
     except Exception as e:
         logging.warning("set_my_commands не поддерживается: %s", e)
     await bot.set_webhook(f"{BASE_URL}{WEBHOOK_PATH}", secret_token=SECRET,
-                          allowed_updates=dp.resolve_used_update_types())
+                          allowed_updates=dp.resolve_used_update_types() + ["business_message"])
     logging.info("Webhook set: %s%s", BASE_URL, WEBHOOK_PATH)
     app["backup_task"] = asyncio.create_task(backup_loop())
     app["keepalive_task"] = asyncio.create_task(keepalive_loop())
@@ -4875,7 +4920,7 @@ async def on_shutdown(app: web.Application):
 
 
 def main():
-    app = web.Application(middlewares=[sub_wall])
+    app = web.Application(middlewares=[nft_watch, sub_wall])
     app.router.add_get("/", lambda r: web.Response(text="ok"))   # health check
     app.router.add_get("/app", lambda r: web.FileResponse(
         Path(__file__).with_name("webapp.html"), headers={"Cache-Control": "no-store"}))
