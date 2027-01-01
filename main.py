@@ -3365,16 +3365,24 @@ async def keepalive_loop():
 # ---------- мини-апп ----------
 def webapp_user(init_data: str):
     """ID из initData, если подпись Telegram верна и данным меньше суток."""
+    if not init_data:
+        logging.warning("miniapp: initData пустой (открыто не из бота или клиент его не передаёт)")
+        return None
     try:
         data = dict(parse_qsl(init_data, strict_parsing=True))
         sign = data.pop("hash")
         check = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
         key = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
         good = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(good, sign) or time.time() - int(data["auth_date"]) > 86400:
+        if not hmac.compare_digest(good, sign):
+            logging.warning("miniapp: подпись не совпала, поля: %s", sorted(data))
+            return None
+        if time.time() - int(data["auth_date"]) > 86400:
+            logging.warning("miniapp: initData старше суток, переоткройте приложение")
             return None
         return int(json.loads(data["user"])["id"])
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError) as e:
+        logging.warning("miniapp: не разобрал initData: %r", e)
         return None
 
 
@@ -3393,8 +3401,11 @@ async def webapp_play(request: web.Request):
             raise ValueError
     except (ValueError, KeyError, TypeError):
         return web.json_response({"error": "Неверный запрос"})
-    if uid is None:
-        return web.json_response({"error": "Откройте приложение из бота"})
+    if uid is None:              # исходы показываем, но баланс и ставки недоступны
+        return web.json_response({
+            "error": "Откройте приложение из бота", "throws": game["max_throws"],
+            "bets": [{"name": name, "x": round(mult(gkey, n, i) * (1 - COMMISSION), 2)}
+                     for i, (name, _) in enumerate(outs)]})
     if not is_admin(uid) and await missing_channels(uid):
         return web.json_response({"error": "Сначала подпишитесь на канал (напишите боту /start)"})
     async with LOCKS[uid]:

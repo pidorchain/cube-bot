@@ -222,11 +222,16 @@ async function mode(g,n=1){
   lock(true);
   const idle=g=='slots'?null:await load(g+'0');
   if(idle){$('stage').innerHTML='';play(layer(),idle,true)}
+  if(g=='slots'){                           // автомат из Telegram в покое
+    const d=await Promise.all(['bg','lever','r1_win','r2_win','r3_win'].map(load));
+    if(d.every(Boolean)){$('stage').innerHTML='';d.forEach(x=>play(layer(),x,false))}
+  }
   let r;
   try{r=await api(null)}catch(e){r={error:'Нет связи'}}
   lock(false);
-  if(r.error){$('msg').textContent=r.error;return}
-  balance(r); r.bets.forEach((o,i)=>button(i,o.name,o.x));
+  if(r.error) $('msg').textContent=r.error; else balance(r);
+  if(!r.bets) return;
+  r.bets.forEach((o,i)=>button(i,o.name,o.x));
   for(let i=1;r.throws>1&&i<=r.throws;i++){
     const b=document.createElement('button'); b.textContent=i+(i==1?' бросок':' броска');
     b.className=i==n?'on':''; b.onclick=()=>mode(g,i); $('throws').append(b);
