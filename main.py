@@ -1668,18 +1668,19 @@ async def send_item(r, sent: list):
     conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
     if not conn_id:
         raise Manual("аккаунт с NFT не подключён к боту")
-    offset, found = "", []
+    offset, found, uniques = "", [], []
     while True:
         page = await raw_api("getBusinessAccountGifts", business_connection_id=conn_id,
                              offset=offset, limit=100)
-        found += [g for g in page["gifts"]
-                  if g.get("type") == "unique" and g.get("can_be_transferred")
+        batch = [g for g in page["gifts"] if g.get("type") == "unique"]
+        uniques += batch
+        found += [g for g in batch if g.get("can_be_transferred")
                   and nft_key(g.get("gift", {}).get("base_name", "")) == nft_key(r["gift"])]
         offset = page.get("next_offset")
         if not offset:
             break
     if not found:
-        raise Manual("на аккаунте нет такого NFT, доступного для передачи")
+        raise Manual(why_not_found(r["gift"], uniques))
     # та же модель, а если её нет, самая дешёвая из этой коллекции
     prices = await nft_prices(r["gift"])
 
@@ -1691,6 +1692,22 @@ async def send_item(r, sent: list):
     extra = {"star_count": g["transfer_star_count"]} if g.get("transfer_star_count") else {}
     await raw_api("transferGift", business_connection_id=conn_id,
                   owned_gift_id=g["owned_gift_id"], new_owner_chat_id=r["uid"], **extra)
+
+
+def why_not_found(gift: str, uniques: list) -> str:
+    """Объясняет, почему среди NFT аккаунта нечего передать."""
+    same = [g for g in uniques if nft_key(g.get("gift", {}).get("base_name", "")) == nft_key(gift)]
+    if same:
+        dates = [g["next_transfer_date"] for g in same if g.get("next_transfer_date", 0) > time.time()]
+        if dates:
+            when = time.strftime("%d.%m %H:%M UTC", time.gmtime(min(dates)))
+            return f"{gift} на аккаунте есть, но передать можно только после {when}"
+        return (f"{gift} на аккаунте есть, но Telegram не разрешает боту передачу. "
+                "Проверьте право бота на передачу подарков в настройках бизнес-аккаунта")
+    names = sorted({g.get("gift", {}).get("base_name", "?") for g in uniques})
+    if not names:
+        return "бот не видит на подключённом аккаунте ни одного NFT. Проверьте, тот ли аккаунт подключён"
+    return f"бот не видит {gift} на подключённом аккаунте. Видит: {', '.join(names[:30])}"
 
 
 async def auto_deliver(table, r, send, card, kb, uid):
@@ -3970,8 +3987,10 @@ def wdi_card(r):
 
 
 def wdi_kb(wid):
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        ib("✅ Передал", f"wdi:paid:{wid}"), ib("❌ Отклонить", f"wdi:rejected:{wid}")]])
+    rows = [[ib("✅ Передал", f"wdi:paid:{wid}"), ib("❌ Отклонить", f"wdi:rejected:{wid}")]]
+    if AUTO_WD:
+        rows.append([ib("🔁 Повторить выдачу", f"wdi:retry:{wid}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def do_item_wd(uid, body, out):
@@ -3995,6 +4014,14 @@ async def wdi_decide(c: CallbackQuery):
     if not is_admin(c.from_user.id):
         return await c.answer()
     _, status, wid = c.data.split(":")
+    if status == "retry":
+        # только pending: при check подарок мог уже уйти, повтор отдал бы второй
+        r = await pool.fetchrow("SELECT * FROM item_wd WHERE id=$1 AND status='pending'", int(wid))
+        if not r:
+            return await c.answer("Повторить нельзя: заявка обработана или требует проверки", show_alert=True)
+        await c.answer("Пробую ещё раз")
+        await c.message.edit_reply_markup(reply_markup=None)
+        return auto_start(auto_deliver("item_wd", r, send_item, wdi_card(r), wdi_kb(r["id"]), r["uid"]))
     if status not in ("paid", "rejected"):
         return await c.answer()
     async with pool.acquire() as conn, conn.transaction():
