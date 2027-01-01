@@ -16,7 +16,7 @@ header,.title{display:flex;justify-content:space-between;align-items:center}
 #ava{width:30px;height:30px;border-radius:50%;background:var(--blue) center/cover;line-height:30px}
 #plus{width:28px;height:28px;padding:0;background:var(--gold);color:#000;border:0}
 h2{margin:16px 0 6px;font-size:24px}.link{border:0;background:none;color:var(--blue)}
-#tabs{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}#tabs button{font-size:22px;padding:7px 0}
+#tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}#tabs button{font-size:22px;padding:7px 0}
 #tabs button.on{border-color:var(--blue);background:#15203d}
 #stage{position:relative;width:300px;height:300px;margin:12px auto;border-radius:50%;background:#0b0b0d;border:6px solid var(--line);overflow:hidden}
 #stage>div{position:absolute;inset:0}#stage svg{width:100%;height:100%;display:block}#stage g{transform-box:view-box;transform-origin:0 0}
@@ -42,20 +42,43 @@ nav button{flex:1;border:0;background:none;color:var(--dim)}nav button.on{color:
 i.c{position:fixed;top:-10px;width:8px;height:14px;pointer-events:none;z-index:3}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 #nfts{display:grid;grid-template-columns:1fr 1fr;gap:8px}#nfts .card{margin:0;overflow-wrap:anywhere}#nfts img{width:100%;aspect-ratio:1;border-radius:14px}#nfts small{display:block;color:var(--dim)}
+#stage.sq{border-radius:20px}#stage>.mg{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;padding:8px}.mg button{padding:0;border-radius:10px;font-size:22px}
+#rk{position:absolute;left:125px;bottom:20px;font-size:48px}#rx{position:absolute;top:60px;width:100%;font-size:42px;font-weight:700}
+#fair{margin-top:10px;text-align:left;font-size:13px;overflow-wrap:anywhere;color:var(--dim)}#fair input{margin:6px 0}
+#ar{position:absolute;inset:0;background:linear-gradient(90deg,#1c3a7a 50%,#7a1c3a 50%)}#bl{position:absolute;width:22px;height:22px;border-radius:50%;background:#fff;left:calc(50% - 11px);top:calc(50% - 11px)}
+#ring{position:absolute;inset:20px;border-radius:50%}#ndl{position:absolute;left:147px;top:8px;width:6px;height:142px;background:#fff;border-radius:3px;transform-origin:bottom}
+#upbox select{width:100%;padding:12px;border-radius:14px;background:var(--card);color:var(--ink);border:1px solid var(--line);margin-bottom:8px;font:inherit}
+body{background:linear-gradient(#08102e,#14286e 35%,#0b1030 80%) fixed #0b1030}body::before{opacity:.35;mix-blend-mode:screen}
+#hero{display:flex;justify-content:space-between;align-items:center;text-align:left;padding:16px 4px 20px}#hero h1{margin:0;font-size:34px;line-height:1}
+#hero button{background:#1e88ff;border:0;padding:11px 28px;font-weight:700}#hero i{font-size:68px;font-style:normal;text-align:center;line-height:1.1}
+#grid,#minigrid{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:128px;gap:8px}
+.gc{position:relative;overflow:hidden;border:1px solid #fff2;border-radius:20px;background:linear-gradient(150deg,var(--a),var(--b));text-align:left;padding:10px}
+.gc b{position:absolute;top:10px;left:10px;font-size:15px}.gc i{position:absolute;right:8px;bottom:8px;font-size:52px;font-style:normal;z-index:1}
+.gc::after{content:"";position:absolute;left:-10%;right:-10%;bottom:-26px;height:52px;border-radius:50%;background:#e6eeff}
+.tall{grid-row:span 2}.tall i{font-size:76px;bottom:30px}.wide{grid-column:span 3}#minigrid{grid-template-columns:1fr 1fr}
+nav .mid{background:#1e88ff;color:#fff;margin-top:-18px;border-radius:24px}nav .mid.on{background:#1e88ff;color:#fff}
+#zones{display:flex;position:absolute;inset:0}#plist p{display:inline-block;margin:0 6px 8px;font-size:13px;font-weight:700}
+.an{display:inline-block;width:1.15em;height:1.15em;vertical-align:middle}
 </style>
 <header><span class="pill"><span id="ava"></span><span id="name">Игрок</span></span>
 <button id="wdopen">Вывести</button>
 <span class="pill"><span class="usd">⭐</span><span id="bal">…</span> <button id="plus">+</button></span></header>
-<main id="games">
-<div class="title"><h2 id="title"></h2><button class="link" onclick="tab(1)">История</button></div>
-<div id="tabs"></div><div id="stage"></div><p id="msg" aria-live="polite"></p>
-<div id="throws"></div><div class="card"><div id="picks"></div></div>
+<main id="home"><section id="hero"><div><h1>Арена<br>подарков</h1><p>Весь банк одному, чем больше ставка, тем шире ваша зона</p><button onclick="openGame('arena')">Играть</button></div><i aria-hidden="true"><span data-e="tree">🎄</span><br><span data-e="gift">🎁</span></i></section><div id="grid"><button class="gc tall" style="--a:#7b45e0;--b:#3a1690" onclick="openGame('rocket')"><b>Ракета</b><i aria-hidden="true" data-e="rocket">🚀</i></button><button class="gc " style="--a:#2b7bff;--b:#163ba8" onclick="openGame('arena')"><b>Арена</b><i aria-hidden="true" data-e="arena">⚔️</i></button><button class="gc " style="--a:#22c074;--b:#0d7a48" onclick="openGame('upgrade')"><b>Апгрейд</b><i aria-hidden="true" data-e="upgrade">💎</i></button><button class="gc " style="--a:#22c1e0;--b:#12739f" onclick="openGame('mines')"><b>Мины</b><i aria-hidden="true" data-e="mines">💣</i></button><button class="gc wide" style="--a:#ff5a6e;--b:#b81e46" onclick="tab(4)"><b>Мини-игры</b><i aria-hidden="true"><span data-e="dice">🎲</span><span data-e="slots">🎰</span><span data-e="soccer">⚽</span><span data-e="basket">🏀</span><span data-e="darts">🎯</span><span data-e="bowl">🎳</span></i></button></div></main>
+<main id="mini" hidden><div class="title"><button class="link" onclick="tab(0)">‹ Назад</button><h2>Мини-игры</h2><span></span></div><div id="minigrid"><button class="gc " style="--a:#ffb02e;--b:#d96a0b" onclick="openGame('slots')"><b>Слоты</b><i aria-hidden="true" data-e="slots">🎰</i></button><button class="gc " style="--a:#ff5a6e;--b:#b81e46" onclick="openGame('dice')"><b>Кубик</b><i aria-hidden="true" data-e="dice">🎲</i></button><button class="gc " style="--a:#3fbf5f;--b:#17753a" onclick="openGame('soccer')"><b>Футбол</b><i aria-hidden="true" data-e="soccer">⚽</i></button><button class="gc " style="--a:#ff8a3d;--b:#c2450f" onclick="openGame('basket')"><b>Баскетбол</b><i aria-hidden="true" data-e="basket">🏀</i></button><button class="gc " style="--a:#e0489b;--b:#8f1d63" onclick="openGame('darts')"><b>Дартс</b><i aria-hidden="true" data-e="darts">🎯</i></button><button class="gc " style="--a:#2b7bff;--b:#163ba8" onclick="openGame('bowl')"><b>Боулинг</b><i aria-hidden="true" data-e="bowl">🎳</i></button></div></main>
+<main id="games" hidden>
+<div class="title"><button class="link" onclick="tab(EXTRA[game]?0:4)">‹ Назад</button><h2 id="title"></h2><button class="link" onclick="tab(1)">История</button></div>
+<div id="tabs" hidden></div><div id="stage"></div><p id="msg" aria-live="polite"></p><div id="plist"></div>
+<div id="throws"></div><div class="card" id="upbox" hidden><select id="upitem" aria-label="Что ставим"></select><select id="uptarget" aria-label="Что хотим получить"></select></div><div class="card"><div id="picks"></div></div>
 <div class="card"><div class="title"><span>Ставка</span><b id="stake">…</b></div><p></p><div id="chips"></div></div>
 <button class="main" id="go">Играть</button>
+<details class="card" id="fair"><summary>Проверка честности</summary>
+<p>Хеш следующего раунда: <b id="fhash">…</b></p>
+<label>Ваше слово (меняет результат)<input id="fclient" maxlength="32"></label>
+<div id="fres">Сыграйте раунд, и здесь появится проверка.</div></details>
 </main>
 <main id="hist" hidden><h2>История</h2><div class="card" id="list">Пока пусто</div></main>
-<main id="nft" hidden><h2>NFT</h2><p id="nftmsg"></p><div id="nfts"></div></main>
-<nav><button class="on" onclick="tab(0)">🎮 Игры</button><button onclick="tab(1)">🕘 История</button><button onclick="tab(2)">🎁 NFT</button></nav>
+<main id="nft" hidden><h2>Инвентарь</h2><p id="nftmsg"></p><div id="nfts"></div></main>
+<nav><button onclick="tab(1)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2"/></svg><br>История</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button></nav>
 <div id="wd" hidden><div><h2>Вывод</h2>
 <input id="sum_in" inputmode="decimal" placeholder="Сумма в звёздах">
 <input id="req" maxlength="200" placeholder="Реквизиты, например @username">
@@ -183,34 +206,38 @@ async function slotAnim(reels){
 async function api(pick,stake){
   const n=throws;
   const r=await fetch('api/play',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({initData,game,pick,stake,n})});
-  return r.json();
+    body:JSON.stringify({initData,game:EXTRA[game]?'dice':game,pick,stake,n:EXTRA[game]?1:n,client:$('fclient').value})});
+  const j=await r.json(); if(j.hash) $('fhash').textContent=j.hash; return j;
 }
-const NAMES={dice:'Кубик',slots:'Слоты',soccer:'Футбол',basket:'Баскетбол',darts:'Дартс',bowl:'Боулинг'};
-const GAMES={dice:'🎲',slots:'🎰',soccer:'⚽',basket:'🏀',darts:'🎯',bowl:'🎳'};
+const NAMES={dice:'Кубик',slots:'Слоты',soccer:'Футбол',basket:'Баскетбол',darts:'Дартс',bowl:'Боулинг',mines:'Мины',rocket:'Ракета',upgrade:'Апгрейд',arena:'Арена'};
+const GAMES={dice:'🎲',slots:'🎰',soccer:'⚽',basket:'🏀',darts:'🎯',bowl:'🎳',mines:'💣',rocket:'🚀',upgrade:'⬆️',arena:'⚔️'};
+const EMOJI={rocket:'🚀',arena:'⚔️',upgrade:'💎',mines:'💣',slots:'🎰',dice:'🎲',soccer:'⚽',basket:'🏀',darts:'🎯',bowl:'🎳',tree:'🎄',gift:'🎁',boom:'💥'};
+// меняем обычный эмодзи на анимированный из Telegram, если файл скачан
+async function anim(el,k){
+  const d=await load('e_'+k)||(GAMES[k]&&k!='slots'?await load(k+'0'):null);
+  if(d){el.textContent=''; el.classList.add('an'); play(el,d,true)}
+}
+function em(k){const s=document.createElement('span'); s.textContent=EMOJI[k]; anim(s,k); return s}
+const EXTRA={mines:1,rocket:1,upgrade:1,arena:1};
 let sel=null, mult=0, total='', throws=1;
 const lock=v=>{busy=v;document.querySelectorAll('#games button').forEach(b=>b.disabled=v);$('go').disabled=v||sel===null};
 const balance=r=>{total=r.total;$('bal').textContent=r.balance;$('stake').textContent=r.stake+' ⭐';
   $('go').textContent='Играть за '+r.total+' ⭐';
   [...$('chips').children].forEach(b=>b.classList.toggle('on',b.dataset.v/100==r.stake))};
 function tab(n){
-  $('games').hidden=n!=0; $('hist').hidden=n!=1; $('nft').hidden=n!=2;
+  $('home').hidden=n!=0; $('games').hidden=n!=3; $('mini').hidden=n!=4; $('hist').hidden=n!=1; $('nft').hidden=n!=2;
   if(n==2) loadNft();
-  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==n));
+  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',i==[1,0,2,1,1][n]));
 }
 async function loadNft(){
   try{
-    const list=await(await fetch('api/nft')).json();
-    $('nftmsg').textContent=list.length?'':'Пока пусто';
+    const r=await send('inv');
+    const list=r.items||[];
+    $('nftmsg').textContent=r.error||(list.length?'':'Пока пусто. Выиграйте NFT в апгрейде.');
     $('nfts').replaceChildren(...list.map(n=>{
       const c=document.createElement('div'), i=new Image(), b=document.createElement('b'), s=document.createElement('small');
-      c.className='card'; i.src=n.img; i.alt=n.name; i.loading='lazy'; b.textContent=n.name; s.textContent=n.model;
-      c.append(i,b,s);
-      // тап по карточке запускает анимацию модели
-      c.onclick=async()=>{c.onclick=null;
-        try{const r=await fetch(n.anim); if(!r.ok) return; const d=await r.json();
-          const box=document.createElement('div'); box.style.aspectRatio='1'; i.replaceWith(box); play(box,d,true)}catch(e){}};
-      return c}));
+      c.className='card'; i.src=n.img; i.alt=n.name; i.loading='lazy'; b.textContent=n.name;
+      s.textContent=n.model+(n.price?' · '+n.price+' ⭐':''); c.append(i,b,s); return c}));
   }catch(e){$('nftmsg').textContent='Нет связи'}
 }
 async function play_(){
@@ -225,15 +252,15 @@ async function play_(){
         await (game=='dice'?diceAnim(v):game=='slots'?slotAnim(r.reels[i]):sportAnim(v));
         if(i<r.values.length-1) await sleep(500);
       }
-      balance(r);
+      balance(r); if(r.fair) verify(r.fair);
       $('msg').textContent=r.win?'Выигрыш '+r.win+' ⭐':'Не повезло';
       $('stage').className=r.win?'win':'lose';
       if($('list').textContent=='Пока пусто') $('list').textContent='';
-      const p=document.createElement('p'); p.textContent=GAMES[game]+' '+NAMES[game];
+      const p=document.createElement('p'); p.append(em(game),' '+NAMES[game]);
       const v=document.createElement('b'); v.textContent=r.win?'+'+r.win+' ⭐':'−'+r.total+' ⭐'; p.append(v); $('list').prepend(p);
       tg.HapticFeedback?.notificationOccurred(r.win?'success':'error');
       if(r.win){await sleep(700); $('won').textContent='Ты выиграл • '+mult+'x';
-        $('icon').textContent=GAMES[game]; $('sum').textContent='+'+r.win+' $ на баланс'; $('sheet').className='open'; confetti()}
+        $('icon').replaceChildren(em(game)); $('sum').textContent='+'+r.win+' $ на баланс'; $('sheet').className='open'; confetti()}
     }
   }catch(e){$('msg').textContent='Нет связи, проверьте баланс'}
   lock(false);
@@ -246,7 +273,9 @@ function button(x,name,k){
 async function mode(g,n=1){
   if(busy) return; game=g; throws=n; sel=null; $('msg').textContent=''; $('picks').innerHTML=''; $('throws').innerHTML=''; $('stage').className='';
   $('title').textContent=NAMES[g];
+  $('stage').classList.toggle('sq',g=='mines'||g=='arena'); $('picks').parentElement.hidden=false; $('upbox').hidden=true; clearTimeout(aTimer); $('plist').textContent='';
   [...$('tabs').children].forEach(b=>b.classList.toggle('on',b.dataset.g==g));
+  if(EXTRA[g]) return extraMode(g);
   if(g=='slots') $('stage').innerHTML='<div class="reels">'+'<div class="reel"><div class="strip"><div>7️⃣</div></div></div>'.repeat(3)+'</div>';
   else svg(SCENE[g]());
   lock(true);
@@ -267,10 +296,211 @@ async function mode(g,n=1){
     b.className=i==n?'on':''; b.onclick=()=>mode(g,i); $('throws').append(b);
   }
 }
+let opt=0, live=null;
+const send=async(act,more)=>{
+  const r=await(await fetch('api/g',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({initData,act,client:$('fclient').value,...more})})).json();
+  if(r.hash) $('fhash').textContent=r.hash; return r};
+function grid(r){
+  $('stage').innerHTML='<div class="mg"></div>';
+  const open=r?.game?.opened||r?.opened||[];
+  for(let i=0;i<25;i++){const b=document.createElement('button');
+    if(r?.mines?.includes(i)) b.append(em('mines')); else if(open.includes(i)) b.append(em('upgrade'));
+    b.onclick=()=>{if(live&&!open.includes(i)) act('open',{cell:i})};
+    $('stage').firstChild.append(b)}
+}
+function show(r){
+  balance(r); live=r.game||null;
+  if(game=='mines'){
+    if(live||r.over) grid(r);
+    $('go').textContent=live?(live.cash?'Забрать '+live.cash+' ⭐ (×'+live.x+')':'Откройте клетку'):'Играть за '+r.total+' ⭐';
+  }else if(game=='rocket') $('go').textContent='Запустить за '+r.total+' ⭐';
+  else if(game=='arena') $('go').textContent='В бой за '+r.total+' ⭐';
+  else $('go').textContent='Апгрейд';
+}
+function done_(r){
+  $('msg').textContent=r.win?'Выигрыш '+r.win+' ⭐':'Не повезло';
+  if($('list').textContent=='Пока пусто') $('list').textContent='';
+  const p=document.createElement('p'), v=document.createElement('b');
+  p.append(em(game),' '+NAMES[game]); v.textContent=r.win?'+'+r.win+' ⭐':'−'+r.bet+' ⭐';
+  p.append(v); $('list').prepend(p); verify(r.fair);
+  tg.HapticFeedback?.notificationOccurred(r.win?'success':'error');
+}
+async function act(a,more){
+  if(busy) return; lock(true); $('msg').textContent='';
+  try{
+    const r=await send(a,more);
+    if(r.error) $('msg').textContent=r.error;
+    else{
+      show(r); if(r.fair) done_(r);
+    }
+  }catch(e){$('msg').textContent='Нет связи, проверьте баланс'}
+  lock(false);
+  if(game=='mines') $('go').disabled=!!live&&!live.cash;
+}
+let cashOut=null;
+// летим, пока игрок не заберёт или сервер не сообщит о взрыве
+function flyRocket(first){
+  $('stage').innerHTML='<div><div id="rx"></div><div id="rk">🚀</div></div>'; anim($('rk'),'rocket');
+  const t0=performance.now()-first.flight.t*1000, k=first.flight.k;
+  return new Promise(ok=>{
+    let over=false, cashing=false, frame, timer;
+    const end=r=>{over=true;cashOut=null;cancelAnimationFrame(frame);clearTimeout(timer);
+      if(r){show(r); done_(r); if(!r.win) $('rk').replaceChildren(em('boom'));
+        $('rx').textContent=r.win?'×'+r.x:'Взрыв ×'+r.crash}
+      else $('msg').textContent='Раунд завершён, проверьте баланс и историю';
+      ok()};
+    const ask=async a=>{
+      try{const r=await send(a); if(over) return;
+        if(r.over) end(r); else if(!r.flight&&!r.error&&!cashing) end();
+      }catch(e){if(!over) $('msg').textContent='Нет связи'}
+    };
+    const poll=async()=>{await ask('rstate'); if(!over) timer=setTimeout(poll,500)};
+    const step=()=>{const t=(performance.now()-t0)/1000, x=(Math.floor(Math.exp(k*t)*100)/100).toFixed(2);
+      $('rx').textContent='×'+x; $('rk').style.transform=`translateY(${-Math.min(150,t*12)}px)`;
+      if(!cashing) $('go').textContent='Забрать ×'+x;
+      frame=requestAnimationFrame(step)};
+    cashOut=async()=>{if(cashing) return; cashing=true; $('go').disabled=true; await ask('rcash');
+      cashing=false; if(!over) $('go').disabled=false};
+    $('msg').textContent=''; $('go').disabled=false; step(); poll();
+  });
+}
+async function rocket(a){
+  if(cashOut) return cashOut();
+  if(busy) return; lock(true); $('msg').textContent='';
+  try{
+    const r=await send(a);
+    if(r.error) $('msg').textContent=r.error;
+    else{ show(r); if(r.flight) await flyRocket(r); else if(r.over) done_(r) }
+  }catch(e){$('msg').textContent='Нет связи, проверьте баланс'}
+  lock(false);
+}
+async function extraMode(g){
+  sel=0; live=null; opt=3;
+  for(const v of g=='mines'?[1,3,5,10]:[]){
+    const b=document.createElement('button'); b.append(v+' ',em('mines')); b.className=v==opt?'on':'';
+    b.onclick=()=>{opt=v;[...$('throws').children].forEach(e=>e.classList.toggle('on',e==b))}; $('throws').append(b);
+  }
+  $('picks').parentElement.hidden=true;
+  if(g=='mines') grid(); else $('stage').innerHTML='<div><div id="rk">🚀</div></div>'; anim($('rk'),'rocket');
+  if(g=='mines') await act('state'); else if(g=='rocket') rocket('rstate');
+  else if(g=='arena'){arenaField(); arena('a_state')} else {$('upbox').hidden=false; ring(0); upgrade('inv')}
+}
+let aTimer, waiting=false, seen=0, cards=[];
+function record(win,plus,minus,fair){done_({win:win?plus:null,bet:minus,fair})}
+const COLORS=['#2f6fe4','#d93d5c','#21a86b','#e58a1f','#7b45e0','#1fa9c9','#c93fa8','#8a9a1f'];
+function arenaField(players=[]){
+  $('stage').innerHTML='<div id="ar"><div id="zones"></div><div id="bl"></div></div>';
+  $('zones').replaceChildren(...players.map((p,i)=>{const d=document.createElement('div');
+    d.style.cssText=`flex:${p.cents} 0 0;background:${COLORS[i%COLORS.length]}`; return d}));
+}
+function roster(players){
+  const total=players.reduce((s,p)=>s+p.cents,0);
+  $('plist').replaceChildren(...players.map((p,i)=>{const d=document.createElement('p');
+    d.style.color=COLORS[i%COLORS.length];
+    d.textContent=p.name+(p.you?' (вы)':'')+': '+p.bet+' ⭐, '+(p.cents/total*100).toFixed(1)+'%'; return d}));
+}
+// отражение от стенок: координата 0..1 туда и обратно
+const bounce=v=>{const m=((v%2)+2)%2; return m>1?2-m:m};
+function roll(a){
+  arenaField(a.players); roster(a.players); const t0=performance.now();
+  return new Promise(ok=>{const step=t=>{const k=Math.max(0,Math.min(1,(t-t0)/4000)), e=1-(1-k)**3;
+    $('bl').style.left='calc('+bounce(.5+(a.x+4-.5)*e)*100+'% - 11px)'; $('bl').style.top='calc('+bounce(.5+(a.y+6-.5)*e)*100+'% - 11px)';
+    k<1?requestAnimationFrame(step):ok()}; requestAnimationFrame(step)});
+}
+async function arena(a){
+  clearTimeout(aTimer);
+  if(busy){ if(a=='a_state') aTimer=setTimeout(()=>arena(a),500); return }
+  if(a=='a_state') busy=true; else lock(true);
+  let started=false;
+  try{
+    const r=await send(a,{seen});
+    if(r.error) $('msg').textContent=r.error;
+    else{
+      const res=r.result, me=res?.players.findIndex(p=>p.you);
+      if(res){ seen=0; await roll(res); const w=res.players[res.win];
+        if(me>=0) record(me==res.win,res.prize,res.players[me].bet,res.fair); else verify(res.fair);
+        $('msg').textContent='Победил '+w.name+': '+res.prize+' ⭐';
+        await sleep(3000) }
+      const rd=r.round, list=rd?.players||[]; seen=rd?.id||0;
+      waiting=list.some(p=>p.you); started=rd?.left!=null;
+      arenaField(list); roster(list);
+      if(!res||rd) $('msg').textContent=started?'Запуск через '+rd.left+' с':list.length?'Ждём второго игрока':'Сделайте первую ставку';
+      balance(r);
+    }
+  }catch(e){$('msg').textContent='Нет связи'}
+  lock(false);
+  if(game=='arena'){
+    $('go').textContent=!waiting?'В бой за '+total+' ⭐':started?'Вы в игре':'Отменить';
+    $('go').disabled=waiting&&started;
+    aTimer=setTimeout(()=>arena('a_state'),1000);
+  }
+}
+function ring(ch){
+  $('stage').innerHTML=`<div><div id="ring" style="background:conic-gradient(#46c46a ${ch*360}deg,#242428 0)"></div><div id="ndl"></div></div>`;
+}
+function odds(){
+  const own=cards.items?.find(i=>i.id==$('upitem').value), t=cards.targets?.find(i=>i.id==$('uptarget').value);
+  const v=own?own.cents:cards.total*100, ch=t?.cents?v/t.cents:0;
+  ring(Math.min(1,ch)); $('go').textContent=ch?'Апгрейд, шанс '+(ch*100).toFixed(1)+'%':'Нет цели с ценой';
+}
+function fill(r){
+  cards={items:r.items,targets:r.targets,total:parseFloat(String(r.total).replace(/[^\d.]/g,''))};
+  const opt_=(v,t)=>new Option(t,v), label=n=>n.name+' '+n.model+' · '+n.price+' ⭐';
+  $('upitem').replaceChildren(opt_('','Звёзды: '+r.total+' ⭐'),...r.items.filter(n=>n.price).map(n=>opt_(n.id,label(n))));
+  $('uptarget').replaceChildren(...r.targets.filter(n=>n.price).map(n=>opt_(n.id,label(n))));
+}
+$('upitem').onchange=$('uptarget').onchange=odds;
+async function upgrade(a){
+  if(busy) return; lock(true); $('msg').textContent='';
+  const item=$('upitem').value, target=$('uptarget').value;
+  try{
+    const r=await send(a,a=='upgrade'?{item:item?+item:null,target:+target}:{});
+    if(r.error) $('msg').textContent=r.error;
+    else{
+      balance(r);
+      if(r.up){ ring(r.up.chance);
+        await $('ndl').animate([{transform:'rotate(0)'},{transform:`rotate(${1440+r.up.roll*360}deg)`}],
+          {duration:3500,easing:'cubic-bezier(.2,.7,.2,1)',fill:'forwards'}).finished;
+        record(r.up.win,'NFT',0,r.fair); $('msg').textContent=r.up.win?'Получено: '+r.up.name:'Не повезло';
+        $('list').firstChild.lastChild.textContent=r.up.win?'+ '+r.up.name:'проигрыш' }
+      fill(r); if(!r.up) odds(); else $('go').textContent='Апгрейд';
+    }
+  }catch(e){$('msg').textContent='Нет связи, проверьте инвентарь'}
+  lock(false);
+}
+const go=()=>game=='mines'?act(live?'cash':'start',{count:opt}):game=='rocket'?rocket('rstart'):game=='arena'?arena(waiting?'a_cancel':'a_join'):game=='upgrade'?upgrade('upgrade'):play_();
+
+// ---------- проверка честности: считаем результат заново в браузере ----------
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join(''), enc=s=>new TextEncoder().encode(s);
+async function verify(f){
+  const key=await crypto.subtle.importKey('raw',enc(f.seed),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const h=async i=>hex(await crypto.subtle.sign('HMAC',key,enc(f.client+':'+i)));
+  const ok=hex(await crypto.subtle.digest('SHA-256',enc(f.seed)))==f.hash;
+  let res;
+  if(f.kind=='dice'){const v=[]; for(let i=0;i<f.values.length;i++) v.push(Number(BigInt('0x'+await h(i))%BigInt(f.size))+1);
+    res=(v.join()==f.values.join()?'✅':'❌')+' Выпавшие значения: '+v.join(', ')}
+  else if(f.kind=='rocket'){const u=parseInt((await h(0)).slice(0,13),16)/2**52;
+    res='Точка взрыва: ×'+Math.max(1,Math.floor(0.96/(1-u)*100)/100)}
+  else if(f.kind=='upgrade'){const u=parseInt((await h(0)).slice(0,13),16)/2**52;
+    res=(u<f.chance?'Победа':'Проигрыш')+': число '+u.toFixed(4)+', шанс '+f.chance.toFixed(4)}
+  else if(f.kind=='arena'){const x=parseInt((await h(0)).slice(0,8),16)/2**32*f.bets.reduce((a,b)=>a+b,0);
+    let edge=0, i=f.bets.findIndex(b=>x<(edge+=b)); res=(i==f.win?'✅':'❌')+' Победил игрок №'+(i+1)}
+  else{const a=[]; for(let i=0;i<25;i++) a.push([await h(i),i]);
+    res='Мины в клетках: '+a.sort((x,y)=>x[0]<y[0]?-1:1).slice(0,f.count).map(x=>x[1]+1).sort((x,y)=>x-y).join(', ')}
+  $('fres').textContent=(ok?'✅ Хеш совпал. ':'❌ Хеш не совпал. ')+res+'. Секрет: '+f.seed+'. Хеш до ставки: '+f.hash+'. Слово: '+f.client;
+}
+$('fclient').value=Math.random().toString(36).slice(2,10);
+
+function openGame(g){
+  if(busy){ if(g==game) tab(3); return }
+  tab(3); mode(g); scrollTo(0,0);
+}
 async function setStake(c){
   if(busy) return; lock(true);
-  try{const r=await api(null,c); r.error?$('msg').textContent=r.error:balance(r)}catch(e){$('msg').textContent='Нет связи'}
+  try{const r=await api(null,c); r.error?$('msg').textContent=r.error:game=='upgrade'?(balance(r),setTimeout(()=>upgrade('inv'))):EXTRA[game]?show(r):balance(r)}catch(e){$('msg').textContent='Нет связи'}
   lock(false);
+  if(game=='mines') $('go').disabled=!!live&&!live.cash;
 }
 for(const [g,e] of Object.entries(GAMES)){
   const b=document.createElement('button'); b.textContent=e; b.dataset.g=g; b.onclick=()=>mode(g); $('tabs').append(b);
@@ -296,6 +526,7 @@ $('wdsend').onclick=async()=>{
   $('wdsend').disabled=false;
 };
 load('star').then(d=>{if(d){const e=document.querySelector('.usd');e.textContent='';play(e,d,true)}});
-$('go').onclick=play_; $('plus').onclick=()=>$('msg').textContent='Демо: пополнение недоступно';
+$('go').onclick=go;
+document.querySelectorAll('[data-e]').forEach(e=>anim(e,e.dataset.e)); $('plus').onclick=()=>$('msg').textContent='Демо: пополнение недоступно';
 mode('dice');
 </script>

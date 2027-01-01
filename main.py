@@ -104,7 +104,7 @@ REF_UNITS_PER_CENT = round(EDGE_EST * REF_PCT * 10000)    # 250 на кажды�
 
 RTP = 0.96          # возврат игрокам; 1 - RTP = преимущество заведения
 MAX_MULT = float(os.environ.get("MAX_MULT", "20"))   # потолок множителя выигрыша (xN)
-COMMISSION = 0.15   # комиссия с каждого выигрыша (от суммы выплаты)
+COMMISSION = 0.0    # комиссия с каждого выигрыша (от суммы выплаты)
 MIN_BET_C = 100                                         # 1 ⭐
 MAX_BET_C = int(os.environ.get("MAX_BET_C", "50000"))  # макс. ставка: 500 ⭐
 
@@ -225,7 +225,7 @@ TXT = {
         "win_cap": "Возможный чистый выигрыш больше лимита {w} ⭐. Уменьшите ставку.",
         "no_funds": "Недостаточно средств",
         "wait": "Дождитесь окончания броска",
-        "win": "🎉 «{o}» — победа! +{p} ⭐\n💸 Комиссия {pc}%: −{f} ⭐",
+        "win": "🎉 «{o}» — победа! +{p} ⭐",
         "lose": "😔 «{o}» не сыграло. −{b} ⭐",
         "err": "Ошибка, ставка возвращена",
         "bet_ok": "✅ Ставка: {b} ⭐",
@@ -404,7 +404,7 @@ TXT = {
         "win_cap": "Possible net win exceeds the {w} ⭐ limit. Lower your stake.",
         "no_funds": "Insufficient funds",
         "wait": "Wait for the throw to finish",
-        "win": "🎉 «{o}» — you win! +{p} ⭐\n💸 Fee {pc}%: −{f} ⭐",
+        "win": "🎉 «{o}» — you win! +{p} ⭐",
         "lose": "😔 «{o}» did not hit. −{b} ⭐",
         "err": "Error, stake refunded",
         "bet_ok": "✅ Stake: {b} ⭐",
@@ -3533,6 +3533,303 @@ def webapp_user(init_data: str):
         return fail(f"неверный формат: {type(e).__name__}")
 
 
+# ---------- честная игра, мины и ракета ----------
+FAIR_SQL = """
+CREATE TABLE IF NOT EXISTS fair(uid BIGINT PRIMARY KEY, seed TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mines(uid BIGINT PRIMARY KEY, bet BIGINT NOT NULL, cnt INT NOT NULL,
+    seed TEXT NOT NULL, client TEXT NOT NULL, opened INT[] NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS rocket(uid BIGINT PRIMARY KEY, bet BIGINT NOT NULL, seed TEXT NOT NULL,
+    client TEXT NOT NULL, t0 DOUBLE PRECISION NOT NULL);
+CREATE TABLE IF NOT EXISTS inv(id SERIAL PRIMARY KEY, uid BIGINT NOT NULL, gift TEXT NOT NULL, model TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS arena(uid BIGINT PRIMARY KEY, bet BIGINT NOT NULL, seed TEXT NOT NULL,
+    client TEXT NOT NULL, res TEXT);
+CREATE TABLE IF NOT EXISTS arena_round(id SERIAL PRIMARY KEY, seed TEXT NOT NULL, ends DOUBLE PRECISION, res TEXT);
+CREATE TABLE IF NOT EXISTS arena_bet(id SERIAL PRIMARY KEY, round INT NOT NULL, uid BIGINT NOT NULL,
+    bet BIGINT NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL, UNIQUE(round, uid));
+"""
+
+
+def sha(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def fair_hex(seed: str, client: str, i) -> str:
+    return hmac.new(seed.encode(), f"{client}:{i}".encode(), hashlib.sha256).hexdigest()
+
+
+async def fair_seed(uid) -> str:
+    """Секрет следующего раунда: игроку заранее виден только его sha256."""
+    await pool.execute("INSERT INTO fair(uid,seed) VALUES($1,$2) ON CONFLICT DO NOTHING",
+                       uid, secrets.token_hex(32))
+    return await pool.fetchval("SELECT seed FROM fair WHERE uid=$1", uid)
+
+
+async def fair_take(uid) -> str:
+    seed = await fair_seed(uid)
+    await pool.execute("UPDATE fair SET seed=$1 WHERE uid=$2", secrets.token_hex(32), uid)
+    return seed
+
+
+ROCKET_K = 0.15   # скорость роста: x2 примерно через 4.6 с
+
+
+def mine_cells(seed, client, cnt):
+    return sorted(range(25), key=lambda i: fair_hex(seed, client, i))[:cnt]
+
+
+def mine_mult(cnt, k):
+    x = RTP
+    for i in range(k):
+        x *= (25 - i) / (25 - cnt - i)
+    return math.floor(min(x, MAX_MULT) * 100) / 100
+
+
+# ---------- апгрейд и арена ----------
+TON_STARS = float(os.environ.get("TON_STARS", "0"))   # сколько ⭐ стоит 1 TON
+ARENA_FEE = 0.15
+FLOORS = {}                                           # подарок -> (время, {модель: цена в центах ⭐})
+
+
+async def nft_prices(gift: str) -> dict:
+    t, data = FLOORS.get(gift, (0, {}))
+    if time.time() - t < 600:
+        return data
+    try:
+        cols = await market_get("gifts/")
+        col = next(c for c in cols if nft_key(c["name"]) in (nft_key(gift), nft_key(gift) + "s"))
+        attrs = (await market_get(col["address"] + "/attributes/"))["attributes"]
+        data = {nft_key(v["value"]): int(int(v["floor"]) / 1e9 * TON_STARS * 100)
+                for a in attrs if a["trait_type"].lower() == "model"
+                for v in a["values"] if v.get("floor")}
+    except Exception as e:
+        logging.warning("цены %s: %r", gift, e)
+        data = {}          # без свежей цены апгрейд этой модели закрыт
+    FLOORS[gift] = (time.time(), data)
+    return data
+
+
+async def nft_card(r) -> dict:
+    price = (await nft_prices(r["gift"])).get(nft_key(r["model"]), 0)
+    return {"id": r["id"], "name": r["gift"], "model": r["model"], "cents": price,
+            "price": fmt(price) if price else None, "img": nft_url(r["gift"], r["model"], "png")}
+
+
+async def do_upgrade(uid, u, body, client, out):
+    t = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(body["target"]))
+    item = body.get("item")
+    own = await pool.fetchrow("SELECT * FROM inv WHERE id=$1 AND uid=$2", int(item), uid) if item else None
+    if not t or (item and not own):
+        return "Предмет не найден"
+    price = (await nft_card(t))["cents"]
+    value = (await nft_card(own))["cents"] if own else u["bet"]
+    if not price or not value:
+        return "Нет цены на MarketApp"
+    chance = value / price
+    if chance > 0.8:
+        return "Шанс выше 80%: выберите цель дороже"
+    if own:
+        await pool.execute("DELETE FROM inv WHERE id=$1", own["id"])
+    elif not await try_take(uid, value):
+        return "Не хватает баланса"
+    seed = await fair_take(uid)
+    roll = int(fair_hex(seed, client, 0)[:13], 16) / 2 ** 52
+    if roll < chance:
+        await pool.execute("INSERT INTO inv(uid,gift,model) VALUES($1,$2,$3)", uid, t["gift"], t["model"])
+    out["up"] = {"win": roll < chance, "roll": roll, "chance": chance, "name": f"{t['gift']} {t['model']}"}
+    out["fair"] = {"kind": "upgrade", "seed": seed, "hash": sha(seed), "client": client, "chance": chance}
+
+
+ARENA_LOCK = asyncio.Lock()
+ARENA_WAIT = 20   # секунд на вход после второго игрока
+
+
+async def arena_current():
+    return await pool.fetchrow("SELECT * FROM arena_round WHERE res IS NULL ORDER BY id LIMIT 1")
+
+
+async def arena_bets(rid):
+    return await pool.fetch("SELECT * FROM arena_bet WHERE round=$1 ORDER BY id", rid)
+
+
+async def arena_resolve():
+    """Вызывать под ARENA_LOCK. Половины заменены полосами: ширина = доля ставки в банке."""
+    r = await arena_current()
+    if not r or not r["ends"] or time.time() < r["ends"]:
+        return
+    bets = await arena_bets(r["id"])
+    words = "|".join(b["word"] for b in bets)
+    h = fair_hex(r["seed"], words, 0)
+    x, y = int(h[:8], 16) / 2 ** 32, int(h[8:16], 16) / 2 ** 32
+    pot = sum(b["bet"] for b in bets)
+    edge, win = 0, len(bets) - 1
+    for i, b in enumerate(bets):
+        edge += b["bet"]
+        if x * pot < edge:
+            win = i
+            break
+    prize = int(pot * (1 - ARENA_FEE))
+    res = {"x": x, "y": y, "win": win, "prize": fmt(prize),
+           "fair": {"kind": "arena", "seed": r["seed"], "hash": sha(r["seed"]), "client": words,
+                    "bets": [b["bet"] for b in bets], "win": win}}
+    async with pool.acquire() as conn, conn.transaction():   # итог и выплата вместе
+        await conn.execute("UPDATE arena_round SET res=$1 WHERE id=$2", json.dumps(res), r["id"])
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", prize, bets[win]["uid"])
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'win',$2)", bets[win]["uid"], prize)
+
+
+async def arena_loop():
+    for row in await pool.fetch("DELETE FROM arena WHERE res IS NULL RETURNING uid, bet"):
+        await add_balance(row["uid"], row["bet"], "refund")     # ставки из старой арены на двоих
+    while True:
+        try:
+            async with ARENA_LOCK:
+                await arena_resolve()
+        except Exception as e:
+            logging.warning("арена: %r", e)
+        await asyncio.sleep(1)
+
+
+def arena_players(bets, uid):
+    return [{"name": b["name"], "cents": b["bet"], "bet": fmt(b["bet"]), "you": b["uid"] == uid} for b in bets]
+
+
+async def do_arena(uid, u, act, body, client, out):
+    async with ARENA_LOCK:
+        await arena_resolve()
+        r = await arena_current()
+        bets = await arena_bets(r["id"]) if r else []
+        joined = any(b["uid"] == uid for b in bets)
+        if act == "a_cancel" and joined and not r["ends"]:
+            await pool.execute("DELETE FROM arena_bet WHERE round=$1 AND uid=$2", r["id"], uid)
+            await add_balance(uid, u["bet"] if not bets else bets[0]["bet"], "refund")
+        elif act == "a_join" and not joined:
+            if not await try_take(uid, u["bet"]):
+                return "Не хватает баланса"
+            if not r:
+                await pool.execute("INSERT INTO arena_round(seed) VALUES($1)", secrets.token_hex(32))
+                r = await arena_current()
+            name = json.loads(dict(parse_qsl(body["initData"]))["user"]).get("first_name") or "Игрок"
+            await pool.execute("INSERT INTO arena_bet(round,uid,bet,name,word) VALUES($1,$2,$3,$4,$5)",
+                               r["id"], uid, u["bet"], name[:20], client)
+            if not r["ends"] and len(await arena_bets(r["id"])) >= 2:
+                await pool.execute("UPDATE arena_round SET ends=$1 WHERE id=$2", time.time() + ARENA_WAIT, r["id"])
+        r = await arena_current()
+        if r:
+            bets = await arena_bets(r["id"])
+            out["round"] = {"id": r["id"], "hash": sha(r["seed"]), "players": arena_players(bets, uid),
+                            "left": max(0, math.ceil(r["ends"] - time.time())) if r["ends"] else None}
+        seen = body.get("seen")
+        if type(seen) is int and 0 < seen < 2 ** 31:
+            old = await pool.fetchrow("SELECT res FROM arena_round WHERE id=$1 AND res IS NOT NULL", seen)
+            if old:
+                out["result"] = dict(json.loads(old["res"]), players=arena_players(await arena_bets(seen), uid))
+
+
+async def webapp_extra(request: web.Request):
+    try:
+        body = await request.json()
+        uid = webapp_user(body["initData"])
+        act = body["act"]
+        client = str(body.get("client", ""))[:32]
+    except (ValueError, KeyError, TypeError):
+        return web.json_response({"error": "Неверный запрос"})
+    if uid is None:
+        return web.json_response({"error": f"Вход не прошёл: {WEBAPP_WHY}"})
+    if not is_admin(uid) and await missing_channels(uid):
+        return web.json_response({"error": "Сначала подпишитесь на канал (напишите боту /start)"})
+    out = {}
+    async with LOCKS[uid]:
+        u = await get_user(uid)
+        g = await pool.fetchrow("SELECT * FROM mines WHERE uid=$1", uid)
+        bet = u["bet"]
+
+        async def finish(win_x):
+            nonlocal g
+            await pool.execute("DELETE FROM mines WHERE uid=$1", uid)
+            prize = min(int(g["bet"] * win_x), g["bet"] + MAX_WIN_C)
+            if prize:
+                await add_balance(uid, prize, "win")
+            out.update(over=True, win=fmt(prize) if prize else None, bet=fmt(g["bet"]),
+                       mines=mine_cells(g["seed"], g["client"], g["cnt"]), opened=list(g["opened"]),
+                       fair={"kind": "mines", "seed": g["seed"], "hash": sha(g["seed"]),
+                             "client": g["client"], "count": g["cnt"]})
+            g = None
+
+        if act.startswith("a_"):
+            if err := await do_arena(uid, u, act, body, client, out):
+                return web.json_response({"error": err})
+        elif act in ("inv", "upgrade"):
+            if not TON_STARS:
+                return web.json_response({"error": "Админ не задал курс TON_STARS"})
+            if act == "upgrade":
+                try:
+                    err = await do_upgrade(uid, u, body, client, out)
+                except (ValueError, KeyError, TypeError):
+                    err = "Неверный запрос"
+                if err:
+                    return web.json_response({"error": err})
+            out["items"] = [await nft_card(r) for r in
+                            await pool.fetch("SELECT * FROM inv WHERE uid=$1 ORDER BY id DESC LIMIT 50", uid)]
+            out["targets"] = [await nft_card(r) for r in
+                              await pool.fetch("SELECT * FROM nft_models ORDER BY gift,model LIMIT 60")]
+        elif act == "start" and not g:
+            cnt = body.get("count")
+            if cnt not in (1, 3, 5, 10):
+                return web.json_response({"error": "Неверный запрос"})
+            if not await try_take(uid, bet):
+                return web.json_response({"error": "Не хватает баланса"})
+            await pool.execute("INSERT INTO mines(uid,bet,cnt,seed,client) VALUES($1,$2,$3,$4,$5)",
+                               uid, bet, cnt, await fair_take(uid), client)
+            g = await pool.fetchrow("SELECT * FROM mines WHERE uid=$1", uid)
+        elif act == "open" and g:
+            cell = body.get("cell")
+            if type(cell) is int and 0 <= cell < 25 and cell not in g["opened"]:
+                if cell in mine_cells(g["seed"], g["client"], g["cnt"]):
+                    await finish(0)
+                else:
+                    await pool.execute("UPDATE mines SET opened=array_append(opened,$1) WHERE uid=$2", cell, uid)
+                    g = await pool.fetchrow("SELECT * FROM mines WHERE uid=$1", uid)
+                    k = len(g["opened"])
+                    if k == 25 - g["cnt"] or mine_mult(g["cnt"], k) >= MAX_MULT:
+                        await finish(mine_mult(g["cnt"], k))
+        elif act == "cash" and g and g["opened"]:
+            await finish(mine_mult(g["cnt"], len(g["opened"])))
+        elif act in ("rstart", "rstate", "rcash"):
+            f = await pool.fetchrow("SELECT * FROM rocket WHERE uid=$1", uid)
+            if act == "rstart" and not f:
+                if not await try_take(uid, bet):
+                    return web.json_response({"error": "Не хватает баланса"})
+                await pool.execute("INSERT INTO rocket(uid,bet,seed,client,t0) VALUES($1,$2,$3,$4,$5)",
+                                   uid, bet, await fair_take(uid), client, time.time())
+                f = await pool.fetchrow("SELECT * FROM rocket WHERE uid=$1", uid)
+            if f:   # всё решает время на сервере, а не в телефоне
+                r = int(fair_hex(f["seed"], f["client"], 0)[:13], 16) / 2 ** 52
+                crash = max(1.0, math.floor(RTP / (1 - r) * 100) / 100)
+                t = time.time() - f["t0"]
+                x = math.floor(math.exp(ROCKET_K * min(t, 60)) * 100) / 100
+                limit = crash > MAX_MULT and x >= MAX_MULT   # долетела до потолка: платим сама
+                if x >= crash or limit or act == "rcash":
+                    cash = min(x, MAX_MULT) if limit or x < crash else 0
+                    await pool.execute("DELETE FROM rocket WHERE uid=$1", uid)
+                    prize = min(int(f["bet"] * cash), f["bet"] + MAX_WIN_C)
+                    if prize:
+                        await add_balance(uid, prize, "win")
+                    out.update(over=True, win=fmt(prize) if prize else None, bet=fmt(f["bet"]),
+                               x=cash, crash=crash,
+                               fair={"kind": "rocket", "seed": f["seed"], "hash": sha(f["seed"]),
+                                     "client": f["client"]})
+                else:       # точку взрыва во время полёта не отдаём
+                    out["flight"] = {"t": t, "k": ROCKET_K}
+        if g:
+            k = len(g["opened"])
+            out["game"] = {"opened": list(g["opened"]), "x": mine_mult(g["cnt"], k),
+                           "cash": fmt(int(g["bet"] * mine_mult(g["cnt"], k))) if k else None}
+        u = await get_user(uid)
+        out.update(balance=fmt(u["balance"]), stake=fmt(u["bet"]), total=fmt(u["bet"]),
+                   hash=sha(await fair_seed(uid)))
+    return web.json_response(out)
+
+
 async def webapp_play(request: web.Request):
     """Те же игры, исходы, броски и выплаты, что и в боте."""
     try:
@@ -3572,7 +3869,10 @@ async def webapp_play(request: web.Request):
                 return web.json_response({"error": "Выигрыш выше лимита, уменьшите ставку"})
             if not await try_take(uid, total):
                 return web.json_response({"error": "Не хватает баланса"})
-            values = [secrets.randbelow(game["size"]) + 1 for _ in range(n)]
+            seed, client = await fair_take(uid), str(body.get("client", ""))[:32]
+            values = [int(fair_hex(seed, client, i), 16) % game["size"] + 1 for i in range(n)]
+            out["fair"] = {"kind": "dice", "seed": seed, "hash": sha(seed), "client": client,
+                           "size": game["size"], "values": values}
             won = outs[pick][1](values)
             if won:
                 await add_balance(uid, prize, "win")
@@ -3586,7 +3886,7 @@ async def webapp_play(request: web.Request):
         out["bets"] = [{"name": name, "x": round(mult(gkey, n, i) * (1 - COMMISSION), 2)}
                        for i, (name, _) in enumerate(outs)]
         out.update(balance=fmt(u["balance"]), stake=fmt(u["bet"]), total=fmt(u["bet"] * n),
-                   throws=game["max_throws"])
+                   throws=game["max_throws"], hash=sha(await fair_seed(uid)))
     return web.json_response(out)
 
 
@@ -3613,6 +3913,9 @@ def anim_names(game):
     return names
 
 
+APP_EMOJI = {"rocket": "🚀", "arena": "⚔️", "upgrade": "💎", "mines": "💣", "slots": "🎰", "dice": "🎲", "soccer": "⚽", "basket": "🏀", "darts": "🎯", "bowl": "🎳", "tree": "🎄", "gift": "🎁", "boom": "💥"}
+
+
 async def fetch_anim():
     """Скачивает анимации через MTProto. Нужны API_ID и API_HASH с my.telegram.org."""
     api_id, api_hash = os.environ.get("API_ID"), os.environ.get("API_HASH")
@@ -3634,6 +3937,18 @@ async def fetch_anim():
                         await client.download_media(docs[p.documents[0]],
                                                     file=str(ANIM_DIR / "star.tgs"))
                         break
+            # анимированные эмодзи Telegram для карточек мини-апп (anim/e_*.tgs)
+            want = {k: v for k, v in APP_EMOJI.items() if not (ANIM_DIR / f"e_{k}.tgs").exists()}
+            if want:
+                emo = await client(functions.messages.GetStickerSetRequest(
+                    stickerset=types.InputStickerSetAnimatedEmoji(), hash=0))
+                docs = {d.id: d for d in emo.documents}
+                found = {x.emoticon.rstrip("\ufe0f"): x.documents[0] for x in emo.packs}
+                for key, char in want.items():
+                    if doc_id := found.get(char.rstrip("\ufe0f")):
+                        await client.download_media(docs[doc_id], file=str(ANIM_DIR / f"e_{key}.tgs"))
+                    else:
+                        logging.info("нет анимированного эмодзи %s", char)
             for gkey, game in GAMES.items():
                 names = anim_names(gkey)
                 if all((ANIM_DIR / f"{x}.tgs").exists() for x in names):
@@ -3677,6 +3992,8 @@ async def on_startup(app: web.Application):
                                      statement_cache_size=0)
     await pool.execute(SCHEMA)
     await pool.execute(NFT_SQL)
+    await pool.execute(FAIR_SQL)
+    app["arena_task"] = asyncio.create_task(arena_loop())
     await migrate_to_stars()
     http = aiohttp.ClientSession()
     await seed_channels()
@@ -3720,6 +4037,7 @@ def main():
         Path(__file__).with_name("webapp.html"), headers={"Cache-Control": "no-store"}))
     app.router.add_post("/api/play", webapp_play)
     app.router.add_get("/api/nft", webapp_nft)
+    app.router.add_post("/api/g", webapp_extra)
     app.router.add_post("/api/withdraw", webapp_withdraw)
     ANIM_DIR.mkdir(exist_ok=True)
     app.router.add_static("/anim/", ANIM_DIR)

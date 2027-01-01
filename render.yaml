@@ -25,3 +25,5 @@ services:
         sync: false          # бот из официального @BotFather, только для анимаций
       - key: MARKETAPP_TOKEN
         sync: false          # marketapp.org/api-token
+      - key: TON_STARS
+        sync: false          # сколько звёзд стоит 1 TON
