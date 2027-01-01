@@ -2004,7 +2004,8 @@ async def subch_input(m: Message):
     except Exception as e:
         logging.warning("add channel failed: %s", e)
         return await m.answer(
-            "❌ Не получилось. Проверьте, что бот админ канала и может приглашать по ссылке.")
+            "❌ Не получилось. Проверьте, что бот админ канала и может приглашать по ссылке.\n"
+            f"Ответ Telegram: {e}", parse_mode=None)
     await pool.execute(
         "INSERT INTO sub_channels(chat_id, title, url) VALUES($1,$2,$3) "
         "ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title, url=EXCLUDED.url",
