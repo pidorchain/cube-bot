@@ -317,9 +317,53 @@ function confetti(){
       {duration:1200+Math.random()*1200}).onfinish=()=>e.remove();}
 }
 const SYM=['BAR','🍇','🍋','7'];
-const machine=()=>{$('stage').innerHTML='<div class="slotm"></div>';return $('stage').firstChild};
+// Автомат как у эмодзи 🎰 в Telegram: слои anim/*.tgs. Если файлов нет, остаётся нарисованный.
+let slotParts=[];
+const slotFile=(i,v)=>'r'+(i+1)+'_'+N[v];
+async function machine(){
+  $('stage').innerHTML='<div class="slotm"></div>';
+  const m=$('stage').firstChild;
+  const data=await Promise.all(['bg',slotFile(0,3),slotFile(1,3),slotFile(2,3),'lever'].map(load));
+  if(!m.isConnected||!data.every(Boolean)) return {m,tg:false};
+  slotParts.forEach(p=>p.a&&p.a.destroy());
+  m.className=''; m.style.cssText='position:relative;width:100%;height:100%';
+  slotParts=data.map((d,i)=>{
+    const box=document.createElement('div'); box.style.cssText='position:absolute;inset:0'; m.append(box);
+    const p={box,a:null};
+    slotLayer(p,d,false,i>0&&i<4);   // барабаны в покое показывают 777
+    return p;
+  });
+  return {m,tg:true};
+}
+function slotLayer(p,data,loop,atEnd){
+  if(p.a) p.a.destroy();
+  p.a=lottie.loadAnimation({container:p.box,renderer:'svg',loop,autoplay:false,animationData:structuredClone(data)});
+  p.a.goToAndStop(atEnd?p.a.totalFrames-1:0,true);
+  return p.a;
+}
+const slotRun=a=>new Promise(r=>{a.addEventListener('complete',r); a.goToAndPlay(0,true)});
 async function slotAnim(reels){
-  const m=machine();
+  const {m,tg:ok}=await machine();
+  if(!ok) return slotFallback(m,reels);
+  const triple=reels.every(v=>v==reels[0]), jackpot=triple&&reels[0]==3;
+  const [spin,end,bgWin,lever,bg]=await Promise.all([
+    Promise.all([1,2,3].map(i=>load('spin'+i))),
+    Promise.all(reels.map((v,i)=>load(jackpot?'r'+(i+1)+'_win':slotFile(i,v)))),
+    load('bg_win'), load('lever'), load('bg')]);
+  if(!spin.every(Boolean)||!end.every(Boolean)||!lever) return slotFallback(m,reels);
+  const [back,r1,r2,r3,arm]=slotParts, drums=[r1,r2,r3];
+  if(still){drums.forEach((p,i)=>slotLayer(p,end[i],false,true)); return sleep(300)}
+  slotRun(slotLayer(arm,lever,false));
+  drums.forEach((p,i)=>slotLayer(p,spin[i],true).play());
+  await Promise.all(drums.map(async(p,i)=>{
+    await sleep(1200+i*450);
+    await slotRun(slotLayer(p,end[i],false));
+    tg.HapticFeedback?.impactOccurred('light');
+  }));
+  if(triple&&bgWin&&bg){await slotRun(slotLayer(back,bgWin,false)); slotLayer(back,bg,false)}
+}
+// запасной вариант, пока файлы из Telegram не скачаны
+async function slotFallback(m,reels){
   m.innerHTML='<div class="win3">'+reels.map(s=>'<div class="r"><div>'+
     [...Array(24)].map((_,i)=>'<div'+((i==23?s:i%4)?'':' style="font-size:34cqw"')+'>'+SYM[i==23?s:i%4]+'</div>').join('')+'</div></div>').join('')+'</div>';
   await Promise.all([...m.querySelectorAll('.r>div')].map((e,i)=>e.animate(
