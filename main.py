@@ -3965,36 +3965,37 @@ BULK = asyncio.Lock()
 
 
 async def bulk_add(m: Message):
-    """Чтобы у каждого подарка была модель с ценой (иначе её не видно в апгрейде). Новые — только на продажу."""
+    """Ставит каждому подарку самую дешёвую (флорную) модель, только на продажу."""
     async with BULK:
         have = defaultdict(list)
         for r in await pool.fetch("SELECT gift,model FROM nft_models"):
             have[r["gift"]].append(r["model"])
-        added, visible, failed = 0, 0, []
+        added, removed, visible, failed = 0, 0, 0, []
         for gift in NFT_GIFTS:
             try:
                 floors = await nft_prices(gift)
                 old = have.get(gift, [])
-                if any(NFT_PRICES.get((gift, x)) or floors.get(nft_key(x)) for x in old):
-                    visible += 1
-                    continue
-                priced = [x for x in await market_models(gift) if floors.get(nft_key(x))]
-                for model in random.sample(priced, min(3, len(priced))):   # запасные, если нет картинки
-                    await set_nft_mode(gift, model, False)                  # запрет ставится до появления модели
-                    if await add_nft_model(gift, model):
+                priced = sorted((x for x in await market_models(gift) if floors.get(nft_key(x))),
+                                key=lambda x: floors[nft_key(x)])
+                for model in priced[:3]:                    # следующие по цене, если нет картинки
+                    if model not in old:
+                        await set_nft_mode(gift, model, False)   # запрет ставится до появления модели
+                        if not await add_nft_model(gift, model):
+                            continue
                         added += 1
-                        visible += 1
-                        for x in old:       # прежние без цены убираем; те, что с выводом, настроены вами
-                            if (gift, x) in NFT_NOWD and x != model:
-                                await pool.execute("DELETE FROM nft_models WHERE gift=$1 AND model=$2", gift, x)
-                        break
+                    visible += 1
+                    for x in old:           # дорогие убираем; с выводом и с ручной ценой не трогаем
+                        if x != model and (gift, x) in NFT_NOWD and (gift, x) not in NFT_PRICES:
+                            await pool.execute("DELETE FROM nft_models WHERE gift=$1 AND model=$2", gift, x)
+                            removed += 1
+                    break
                 else:
                     failed.append(gift)
             except Exception as e:
                 logging.warning("nftall %s: %r", gift, e)
                 failed.append(gift)
-            await asyncio.sleep(1)                                          # не заваливаем MarketApp запросами
-        text = f"✅ Видно в апгрейде: {visible} из {len(NFT_GIFTS)}. Добавлено сейчас: {added} (только на продажу)."
+            await asyncio.sleep(1)                          # не заваливаем MarketApp запросами
+        text = f"✅ Видно в апгрейде: {visible} из {len(NFT_GIFTS)}. Добавлено флорных: {added} (только на продажу), убрано дорогих: {removed}."
         if failed:
             text += f"\n❌ Без цены ({len(failed)}): {', '.join(failed)}\nПовторите /nftall позже."
         await m.answer(text[:4000], parse_mode=None, reply_markup=InlineKeyboardMarkup(
