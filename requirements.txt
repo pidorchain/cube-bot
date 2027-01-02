@@ -3,4 +3,4 @@ asyncpg>=0.30
 
 Pillow>=10.1
 
-telethon>=1.36,<2
+telethon>=1.46,<2

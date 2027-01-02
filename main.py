@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 from aiohttp import web
 from pathlib import Path
 from urllib.parse import parse_qsl
+import userbot
 from aiogram.types import WebAppInfo
 import hashlib
 import hmac
@@ -1809,6 +1810,8 @@ async def send_item(r, sent: list):
             await raw_api("sendGift", user_id=r["uid"], gift_id=g["id"])
             sent.append(g["star_count"])
         return
+    if userbot.SESSION:
+        return await userbot.transfer(r["uid"], r["gift"], r["model"], nft_key, Manual)
     conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
     if not conn_id:
         raise Manual("аккаунт с NFT не подключён к боту")
@@ -1866,6 +1869,8 @@ async def remember_nft(msg: dict):
     async with pool.acquire() as conn:
         await set_setting(conn, f"biznft:{owned}", json.dumps(keep, ensure_ascii=False))
     await notify(ADMIN_ID, f"📥 Запомнил NFT {name} для автовыдачи")
+    if userbot.SESSION:
+        return
     try:
         await credit_nft(msg, info)
     except Exception:
@@ -1941,7 +1946,7 @@ async def poll_nft_deposits():
 
 async def nft_dep_url() -> str:
     """Ссылка на аккаунт, который принимает NFT: тот, что подключён к боту."""
-    if not STARS_ON or not await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'"):
+    if not STARS_ON or not (userbot.SESSION or await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")):
         return ""
     name = os.environ.get("NFT_DEPOSIT_USERNAME", "").strip().lstrip("@")
     if not name:
@@ -5578,7 +5583,7 @@ async def on_startup(app: web.Application):
     http = aiohttp.ClientSession()
     auto_start(floors_warmer())
     if STARS_ON:
-        auto_start(poll_nft_deposits())
+        auto_start(userbot.run(pool, credit_nft) if userbot.SESSION else poll_nft_deposits())
     app["arena_task"] = asyncio.create_task(arena_loop())
     app["rocket_task"] = asyncio.create_task(rocket_loop())
     app["gifts_task"] = asyncio.create_task(fetch_gifts())
