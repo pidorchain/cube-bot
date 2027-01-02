@@ -1770,8 +1770,14 @@ async def send_balance(r, sent: list):
     if day > AUTO_WD_DAY * 100:
         raise Manual("превышен суточный лимит AUTO_WD_DAY")
     # request_id не даст списать дважды за одну заявку
-    await raw_api("withdrawStarBalance", user_id=r["user_id"], star_count=stars,
-                  request_id=f"wd{r['id']}-{int(r['created'].timestamp())}")
+    try:
+        await raw_api("withdrawStarBalance", user_id=r["user_id"], star_count=stars,
+                      request_id=f"wd{r['id']}-{int(r['created'].timestamp())}")
+    except RuntimeError as e:
+        # отказ: ничего не отправлено. Маленькую сумму выдаём подарками, лимиты уже проверены выше
+        if "STAR_COUNT_TOO_SMALL" not in str(e):
+            raise
+        await send_stars(r, sent)
 
 
 async def send_stars(r, sent: list):
