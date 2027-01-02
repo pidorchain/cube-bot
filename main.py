@@ -107,7 +107,9 @@ CHECK_MIN_C, CHECK_MAX_C, CHECK_MAX_N = 500, 5_000_000, 1000
 REF_PCT = 0.20                    # доля реферера от оценочной прибыли казино: 1% от ставки
 REF_UNITS_PER_CENT = round(EDGE_EST * REF_PCT * 10000)    # 100 на каждый цент ставки
 
-RTP = 0.96          # возврат игрокам; 1 - RTP = преимущество заведения
+RTP_DEFAULT = 0.96  # мины, ракета и апгрейд подарков, пока админ не задал свой RTP
+RTP = RTP_DEFAULT   # возврат игрокам; 1 - RTP = преимущество заведения
+RTP_PCT = 0         # RTP из админки в процентах; 0 = не задан, у каждой игры свой
 MAX_MULT = float(os.environ.get("MAX_MULT", "20"))   # потолок множителя выигрыша (xN)
 COMMISSION = 0.0    # комиссия с каждого выигрыша (от суммы выплаты)
 MIN_BET_C = 100                                         # 1 ⭐
@@ -605,13 +607,25 @@ GAMES = {
 
 
 @lru_cache(maxsize=None)
-def mult(game, n, idx):
-    """Множитель = 1 / точная вероятность исхода, обрезанный до сотых."""
+def odds(game, n, idx):
+    """(всего комбинаций, выигрышных) для исхода."""
     g = GAMES[game]
     pred = g["outcomes"][n][idx][1]
     total = g["size"] ** n
     hits = sum(1 for vs in product(range(1, g["size"] + 1), repeat=n) if pred(vs))
-    return min(total * 100 // hits / 100, MAX_MULT)
+    return total, hits
+
+
+def mult(game, n, idx):
+    """Множитель = RTP / вероятность исхода, обрезанный до сотых."""
+    total, hits = odds(game, n, idx)
+    return min(total * (RTP_PCT or 100) // hits / 100, MAX_MULT)
+
+
+async def load_rtp():
+    global RTP, RTP_PCT
+    RTP_PCT = int(await pool.fetchval("SELECT value FROM settings WHERE key='rtp'") or 0)
+    RTP = RTP_PCT / 100 if RTP_PCT else RTP_DEFAULT
 
 
 def stake_label(bet: int, n: int) -> str:
@@ -2377,6 +2391,7 @@ def admin_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [ib("➕ Выдать валюту", "adm:give"), ib("➖ Списать валюту", "adm:take")],
         [ib("🔎 Игрок по ID", "adm:info")],
+        [ib(f"🎯 RTP: {RTP_PCT}%" if RTP_PCT else "🎯 RTP: стандартный", "adm:rtp")],
         [ib("📢 Каналы подписки", "subch:list")],
         [ib("➕ Добавить NFT", "na:open"), ib("💎 Цены NFT", "nftp:list")],
         [ib("📋 Вывод NFT", "nl:open:0")],
@@ -2390,6 +2405,8 @@ ADMIN_HINT = {
     "give": "➕ Выдача валюты\n\nОтправьте: ID сумма\nНапример: 8481502306 5.5",
     "take": "➖ Списание валюты\n\nОтправьте: ID сумма\nНапример: 8481502306 5.5",
     "info": "🔎 Отправьте ID игрока",
+    "rtp": "🎯 Отправьте RTP в процентах, от 50 до 100, например 95\n\n"
+           "0: вернуть стандартный (кубики 100%, мины, ракета и апгрейд подарков 96%, слоты мини-аппа 89%)",
 }
 
 
@@ -3035,6 +3052,14 @@ async def admin_input(m: Message):
     if mode == "nftm" and NFT_PICK.get(uid, {}).get("gift"):
         models = [x.strip() for x in m.text.split(",") if x.strip()]
         return await add_picked(m, uid, NFT_PICK[uid]["gift"], models)
+    if mode == "rtp":
+        t = m.text.strip().rstrip("%")
+        if not re.fullmatch(r"\d{1,3}", t) or not (int(t) == 0 or 50 <= int(t) <= 100):
+            return await m.answer("Отправьте число от 50 до 100, или 0", parse_mode=None)
+        await set_setting(pool, "rtp", str(int(t)))
+        await load_rtp()
+        ADMIN_STATE.pop(uid, None)
+        return await m.answer("✅ RTP сохранён", reply_markup=admin_kb())
     if mode == "info":
         mt = ADMIN_ID_RE.match(m.text)
         if not mt:
@@ -4453,8 +4478,8 @@ def mine_cells(seed, client, cnt):
     return sorted(range(25), key=lambda i: fair_hex(seed, client, i))[:cnt]
 
 
-def mine_mult(cnt, k):
-    x = RTP
+def mine_mult(cnt, k, rtp=None):
+    x = rtp or RTP_DEFAULT
     for i in range(k):
         x *= (25 - i) / (25 - cnt - i)
     return math.floor(min(x, MAX_MULT) * 100) / 100
@@ -4670,7 +4695,7 @@ async def do_upgrade(uid, u, body, client, out):
         if not t:
             return "Предмет не найден"
         won = (t["gift"], t["model"], None)
-        price, k, name = (await nft_card(t))["cents"], 1, f"{t['gift']} {t['model']}"
+        price, k, name = (await nft_card(t))["cents"], (RTP if RTP_PCT else 1), f"{t['gift']} {t['model']}"
     item = body.get("item")
     own = await pool.fetchrow("SELECT * FROM inv WHERE id=$1 AND uid=$2", int(item), uid) if item else None
     if item and not own:
@@ -4836,9 +4861,9 @@ async def rocket_bets(rid):
     return await pool.fetch("SELECT * FROM rocket_bet WHERE round=$1 ORDER BY id", rid)
 
 
-def rocket_point(seed, words):
+def rocket_point(seed, words, rtp=None):
     h = int(fair_hex(seed, words, 0)[:13], 16) / 2 ** 52
-    return max(1.0, math.floor(RTP / (1 - h) * 100) / 100)
+    return max(1.0, math.floor((rtp or RTP_DEFAULT) / (1 - h) * 100) / 100)
 
 
 def rocket_x(t):
@@ -4864,7 +4889,7 @@ async def rocket_resolve():
     if not r or r["ended"] or time.time() < r["t0"]:
         return
     bets = await rocket_bets(r["id"])
-    crash = rocket_point(r["seed"], "|".join(b["word"] for b in bets))
+    crash = rocket_point(r["seed"], "|".join(b["word"] for b in bets), r["rtp"])
     if rocket_x(time.time() - r["t0"]) < min(crash, MAX_MULT):
         return
     if crash > MAX_MULT:                  # долетела до потолка: платим всем, кто ещё летит
@@ -4883,8 +4908,8 @@ async def rocket_next():
     r = await rocket_current()
     if r and not (r["ended"] and time.time() - r["ended"] >= ROCKET_PAUSE):
         return r
-    await pool.execute("INSERT INTO rocket_round(seed,t0) VALUES($1,$2)",
-                       secrets.token_hex(32), time.time() + ROCKET_WAIT)
+    await pool.execute("INSERT INTO rocket_round(seed,t0,rtp) VALUES($1,$2,$3)",
+                       secrets.token_hex(32), time.time() + ROCKET_WAIT, RTP)
     r = await rocket_current()
     # пустые старые раунды не копим
     await pool.execute("DELETE FROM rocket_round WHERE id < $1 AND NOT EXISTS "
@@ -4923,7 +4948,7 @@ async def do_rocket(uid, u, act, body, client, out):
                                r["id"], uid, u["bet"], name[:20], client)
         elif act == "rcash" and me and me["x"] is None and not r["ended"] and t >= 0:
             x = rocket_x(t)
-            if x < rocket_point(r["seed"], "|".join(b["word"] for b in bets)):
+            if x < rocket_point(r["seed"], "|".join(b["word"] for b in bets), r["rtp"]):
                 await rocket_pay(me, min(x, MAX_MULT))
         await rocket_resolve()
         r, bets = await rocket_current(), await rocket_bets(r["id"])
@@ -4935,8 +4960,9 @@ async def do_rocket(uid, u, act, body, client, out):
                          "win": fmt(b["win"]) if b["win"] else None, "you": b["uid"] == uid} for b in bets]}
         if r["ended"]:      # секрет и точку взрыва отдаём только после конца раунда
             words = "|".join(b["word"] for b in bets)
-            data["crash"] = rocket_point(r["seed"], words)
-            data["fair"] = {"kind": "rocket", "seed": r["seed"], "hash": sha(r["seed"]), "client": words}
+            data["crash"] = rocket_point(r["seed"], words, r["rtp"])
+            data["fair"] = {"kind": "rocket", "seed": r["seed"], "hash": sha(r["seed"]), "client": words,
+                            "rtp": r["rtp"] or RTP_DEFAULT}
 
 
 async def webapp_topup(request: web.Request):
@@ -5123,8 +5149,8 @@ async def webapp_extra(request: web.Request):
                 return web.json_response({"error": "Неверный запрос"})
             if not await try_take(uid, bet):
                 return web.json_response({"error": "Не хватает баланса"})
-            await pool.execute("INSERT INTO mines(uid,bet,cnt,seed,client) VALUES($1,$2,$3,$4,$5)",
-                               uid, bet, cnt, await fair_take(uid), client)
+            await pool.execute("INSERT INTO mines(uid,bet,cnt,seed,client,rtp) VALUES($1,$2,$3,$4,$5,$6)",
+                               uid, bet, cnt, await fair_take(uid), client, RTP)
             g = await pool.fetchrow("SELECT * FROM mines WHERE uid=$1", uid)
         elif act == "open" and g:
             cell = body.get("cell")
@@ -5135,17 +5161,17 @@ async def webapp_extra(request: web.Request):
                     await pool.execute("UPDATE mines SET opened=array_append(opened,$1) WHERE uid=$2", cell, uid)
                     g = await pool.fetchrow("SELECT * FROM mines WHERE uid=$1", uid)
                     k = len(g["opened"])
-                    if k == 25 - g["cnt"] or mine_mult(g["cnt"], k) >= MAX_MULT:
-                        await finish(mine_mult(g["cnt"], k))
+                    if k == 25 - g["cnt"] or mine_mult(g["cnt"], k, g["rtp"]) >= MAX_MULT:
+                        await finish(mine_mult(g["cnt"], k, g["rtp"]))
         elif act == "cash" and g and g["opened"]:
-            await finish(mine_mult(g["cnt"], len(g["opened"])))
+            await finish(mine_mult(g["cnt"], len(g["opened"]), g["rtp"]))
         elif act in ("rstart", "rstate", "rcash"):
             if err := await do_rocket(uid, u, act, body, client, out):
                 return web.json_response({"error": err})
         if g:
             k = len(g["opened"])
-            out["game"] = {"opened": list(g["opened"]), "x": mine_mult(g["cnt"], k),
-                           "cash": fmt(int(g["bet"] * mine_mult(g["cnt"], k))) if k else None}
+            out["game"] = {"opened": list(g["opened"]), "x": mine_mult(g["cnt"], k, g["rtp"]),
+                           "cash": fmt(int(g["bet"] * mine_mult(g["cnt"], k, g["rtp"]))) if k else None}
         u = await get_user(uid)
         out.update(balance=fmt(u["balance"]), stake=fmt(u["bet"]), total=fmt(u["bet"]),
                    hash=sha(await fair_seed(uid)))
@@ -5160,11 +5186,16 @@ SLOT_TWO_SEVENS = 2
 SLOT_ROWS = [("7️⃣7️⃣7️⃣", 18), ("🍋🍋🍋", 9), ("🍇🍇🍇", 7), ("BAR BAR BAR", 5), ("Две 7️⃣", 2)]
 
 
-def slot_pay(v: int) -> int:
+def slot_x(x):
+    """Выплата слотов с учётом RTP из админки (стандартная таблица даёт 57/64)."""
+    return min(math.floor(x * RTP_PCT / (5700 / 64) * 100) / 100, MAX_MULT) if RTP_PCT else x
+
+
+def slot_pay(v: int):
     a, b, c = reels = slot_syms(v)
     if a == b == c:
-        return SLOT_PAY[a]
-    return SLOT_TWO_SEVENS if reels.count(3) == 2 else 0
+        return slot_x(SLOT_PAY[a])
+    return slot_x(SLOT_TWO_SEVENS) if reels.count(3) == 2 else 0
 
 
 async def webapp_play(request: web.Request):
@@ -5201,7 +5232,7 @@ async def webapp_play(request: web.Request):
         if pick is not None:
             if total > MAX_BET_C:
                 return web.json_response({"error": f"Максимальная сумма ставки: {fmt(MAX_BET_C)} ⭐"})
-            x = SLOT_PAY[3] if gkey == "slots" else mult(gkey, n, pick)
+            x = slot_x(SLOT_PAY[3]) if gkey == "slots" else mult(gkey, n, pick)
             if gkey == "slots" and n != 1:
                 return web.json_response({"error": "Слоты крутятся по одному"})
             gross = round(total * x)
@@ -5216,7 +5247,7 @@ async def webapp_play(request: web.Request):
                            "size": game["size"], "values": values}
             if gkey == "slots":
                 x = slot_pay(values[0])
-                won, prize, out["x"] = x > 0, total * x, x
+                won, prize, out["x"] = x > 0, round(total * x), x
             else:
                 won = outs[pick][1](values)
             if won:
@@ -5233,7 +5264,7 @@ async def webapp_play(request: web.Request):
         out.update(balance=fmt(u["balance"]), stake=fmt(u["bet"]), total=fmt(u["bet"] * n),
                    throws=1 if gkey == "slots" else game["max_throws"], hash=sha(await fair_seed(uid)))
         if gkey == "slots":
-            out["bets"] = [{"name": name, "x": k} for name, k in SLOT_ROWS]
+            out["bets"] = [{"name": name, "x": slot_x(k)} for name, k in SLOT_ROWS]
     return web.json_response(out)
 
 
@@ -5396,7 +5427,10 @@ async def on_startup(app: web.Application):
     await pool.execute("ALTER TABLE nft_models ADD COLUMN IF NOT EXISTS price BIGINT")
     await pool.execute("CREATE TABLE IF NOT EXISTS nft_nowd(gift TEXT, model TEXT, PRIMARY KEY(gift, model))")
     await load_nft_prices()
+    await load_rtp()
     await pool.execute(FAIR_SQL)
+    await pool.execute("ALTER TABLE mines ADD COLUMN IF NOT EXISTS rtp DOUBLE PRECISION")
+    await pool.execute("ALTER TABLE rocket_round ADD COLUMN IF NOT EXISTS rtp DOUBLE PRECISION")
     await pool.execute("ALTER TABLE inv ADD COLUMN IF NOT EXISTS price BIGINT")
     await pool.execute("ALTER TABLE arena_bet ADD COLUMN IF NOT EXISTS gift TEXT")
     await pool.execute(

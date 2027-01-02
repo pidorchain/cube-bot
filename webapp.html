@@ -803,7 +803,7 @@ async function verify(f){
   if(f.kind=='dice'){const v=[]; for(let i=0;i<f.values.length;i++) v.push(Number(BigInt('0x'+await h(i))%BigInt(f.size))+1);
     res=(v.join()==f.values.join()?'✅':'❌')+' Выпавшие значения: '+v.join(', ')}
   else if(f.kind=='rocket'){const u=parseInt((await h(0)).slice(0,13),16)/2**52;
-    res='Точка взрыва: ×'+Math.max(1,Math.floor(0.96/(1-u)*100)/100)}
+    res='Точка взрыва: ×'+Math.max(1,Math.floor((f.rtp||0.96)/(1-u)*100)/100)}
   else if(f.kind=='upgrade'){const u=parseInt((await h(0)).slice(0,13),16)/2**52;
     res=(u<f.chance?'Победа':'Проигрыш')+': число '+u.toFixed(4)+', шанс '+f.chance.toFixed(4)}
   else if(f.kind=='arena'){const x=parseInt((await h(0)).slice(0,8),16)/2**32*f.bets.reduce((a,b)=>a+b,0);
