@@ -2311,6 +2311,23 @@ async def cmd_botbalance(m: Message):
     await m.answer("\n".join(lines), parse_mode=None)
 
 
+@dp.message(Command("nftgive"), F.chat.type == "private")
+async def nft_give(m: Message, command: CommandObject):
+    """Ручное зачисление: /nftgive ID_игрока Подарок | Модель."""
+    if not is_admin(m.from_user.id):
+        return
+    mt = re.fullmatch(r"\s*(\d{1,15})\s+([^|]+?)\s*\|\s*([^|]+?)\s*", command.args or "")
+    if not mt:
+        return await m.answer("Формат: /nftgive ID_игрока Подарок | Модель", parse_mode=None)
+    uid = int(mt[1])
+    if not STARS_ON or uid == ADMIN_ID:
+        return await m.answer("Себе зачислить нельзя, и депозит работает только при STARS_ON", parse_mode=None)
+    if not await pool.fetchval("SELECT 1 FROM users WHERE id=$1", uid):
+        return await m.answer("Игрок не найден: он должен сначала открыть бота", parse_mode=None)
+    await credit_nft({"from": {"id": uid}, "message_id": f"manual{m.message_id}"},
+                     {"gift": {"base_name": mt[2], "model": {"name": mt[3]}}})
+
+
 @dp.message(Command("bank"))
 async def cmd_bank(m: Message):
     """Админ: сколько вы должны игрокам и в плюсе ли казино."""
