@@ -7,6 +7,7 @@ import io
 import logging
 import math
 import os
+import random
 import re
 import secrets
 from collections import defaultdict
@@ -2261,6 +2262,7 @@ def admin_kb():
         [ib("🔎 Игрок по ID", "adm:info")],
         [ib("📢 Каналы подписки", "subch:list")],
         [ib("➕ Добавить NFT", "na:open"), ib("💎 Цены NFT", "nftp:list")],
+        [ib("📋 Вывод NFT", "nl:open:0")],
         [ib("📨 Рассылка", "bc:new")],
         [ib("📊 Статистика", "st:show"), ib("🏆 Турнир", "st:tour")],
         [ib("🗳 Новое голосование", "poll:new"), ib("🏁 Завершить", "poll:end")],
@@ -3945,6 +3947,89 @@ async def nft_add_nav(c: CallbackQuery):
     await c.message.edit_text(text, reply_markup=kb, parse_mode=None)
 
 
+# ---------- все подарки разом и переключатели вывода ----------
+BULK = asyncio.Lock()
+
+
+async def bulk_add(m: Message):
+    """По одной случайной модели на каждый подарок, только на продажу. Уже добавленные подарки не трогает."""
+    async with BULK:
+        have = {r["gift"] for r in await pool.fetch("SELECT DISTINCT gift FROM nft_models")}
+        added, failed = 0, []
+        for gift in NFT_GIFTS:
+            if gift in have:
+                continue
+            try:
+                models = await market_models(gift)
+                for model in random.sample(models, min(3, len(models))):   # запасные, если нет картинки
+                    await set_nft_mode(gift, model, False)                  # запрет ставится до появления модели
+                    if await add_nft_model(gift, model):
+                        added += 1
+                        break
+                else:
+                    failed.append(gift)
+            except Exception as e:
+                logging.warning("nftall %s: %r", gift, e)
+                failed.append(gift)
+            await asyncio.sleep(1)                                          # не заваливаем MarketApp запросами
+        text = f"✅ Добавлено: {added}, все только на продажу."
+        if failed:
+            text += f"\n❌ Не вышло ({len(failed)}): {', '.join(failed)}\nПовторите /nftall, чтобы добрать."
+        await m.answer(text[:4000], parse_mode=None, reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[ib("📋 Настроить вывод", "nl:p:0")]]))
+
+
+@dp.message(Command("nftall"), F.chat.type == "private")
+async def nft_all(m: Message):
+    if not is_admin(m.from_user.id):
+        return
+    if not MARKETAPP_TOKEN:
+        return await m.answer("Нужен MARKETAPP_TOKEN: без него не получить список моделей.")
+    if BULK.locked():
+        return await m.answer("Уже добавляю, подождите.")
+    await m.answer("Добавляю, это несколько минут. Напишу, когда закончу.")
+    auto_start(bulk_add(m))
+
+
+async def modes_kb(page: int):
+    rows = await pool.fetch("SELECT id,gift,model FROM nft_models ORDER BY gift,model")
+    pages = max(1, (len(rows) + 7) // 8)
+    page %= pages
+    kb = [[ib(f"{'🚫' if (r['gift'], r['model']) in NFT_NOWD else '📤'} {r['gift']} · {r['model']}"[:60],
+              f"nl:t:{r['id']}:{page}")] for r in rows[page * 8:page * 8 + 8]]
+    kb.append([ib("◀️", f"nl:p:{page - 1}"), ib(f"{page + 1}/{pages}", "noop"), ib("▶️", f"nl:p:{page + 1}")])
+    return InlineKeyboardMarkup(inline_keyboard=kb)
+
+
+@dp.callback_query(F.data.startswith("nl:"))
+async def nft_modes_nav(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer()
+    _, act, *a = c.data.split(":")
+    if act == "t":
+        r = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(a[0]))
+        if r:
+            await set_nft_mode(r["gift"], r["model"], (r["gift"], r["model"]) in NFT_NOWD)
+    await c.answer()
+    kb = await modes_kb(int(a[-1]))
+    text = "Нажмите на модель, чтобы переключить.\n📤 можно вывести, 🚫 только продажа"
+    if act == "open":
+        return await c.message.answer(text, reply_markup=kb)
+    await c.message.edit_text(text, reply_markup=kb)
+
+
+async def floors_warmer():
+    """Обновляет цены в фоне, чтобы апгрейд не ждал сотню запросов."""
+    while True:
+        try:
+            for r in await pool.fetch("SELECT DISTINCT gift FROM nft_models"):
+                await nft_prices(r["gift"], force=True)
+                await asyncio.sleep(1)
+        except Exception as e:
+            logging.warning("warmer: %r", e)
+        await asyncio.sleep(300)
+
+
 def nft_mode_text(gift: str, model: str) -> str:
     return "🚫 только продажа" if (gift, model) in NFT_NOWD else "📤 можно вывести"
 
@@ -4246,9 +4331,9 @@ def market_image(value: dict):
                       or re.search(r"\.(png|webp|jpe?g)$", x.split("?")[0], re.I))), None)
 
 
-async def nft_prices(gift: str) -> dict:
+async def nft_prices(gift: str, force: bool = False) -> dict:
     t, data = FLOORS.get(gift, (0, {}))
-    if time.time() - t < 600:
+    if not force and time.time() - t < 900:
         return data
     try:
         cols = await market_get("gifts/")
@@ -4412,10 +4497,11 @@ async def wdi_decide(c: CallbackQuery):
         logging.exception("не удалось уведомить игрока, вывод предмета #%s", r["id"])
 
 
-async def nft_card(r) -> dict:
+async def nft_card(r, cached: bool = False) -> dict:
     if r["gift"] == "__gift":
         return gift_card(r["model"], r["price"], r["id"])
-    floors = await nft_prices(r["gift"])               # заодно запоминает картинки MarketApp
+    # cached: только уже загруженные цены, без запросов (для длинного списка целей)
+    floors = FLOORS.get(r["gift"], (0, {}))[1] if cached else await nft_prices(r["gift"])
     price = NFT_PRICES.get((r["gift"], r["model"])) or floors.get(nft_key(r["model"]), 0)
     return {"id": r["id"], "name": r["gift"], "model": r["model"], "cents": price,
             "nowd": (r["gift"], r["model"]) in NFT_NOWD,
@@ -4880,8 +4966,8 @@ async def webapp_extra(request: web.Request):
             out["items"] = [await nft_card(r) for r in
                             await pool.fetch("SELECT * FROM inv WHERE uid=$1 ORDER BY id DESC LIMIT 50", uid)]
             out["shop"] = [gift_card(g, v["cents"]) for g, v in sorted(GIFTS.items(), key=lambda i: i[1]["cents"])]
-            out["targets"] = [await nft_card(r) for r in
-                              await pool.fetch("SELECT * FROM nft_models ORDER BY gift,model LIMIT 60")]
+            out["targets"] = [await nft_card(r, cached=True) for r in
+                              await pool.fetch("SELECT * FROM nft_models ORDER BY gift,model LIMIT 500")]
             out["targets"] += [{**gift_card(g, v["cents"]), "id": f"g{g}", "k": RTP} for g, v in GIFTS.items()]
             out["targets"].sort(key=lambda t: t["cents"])
         elif act == "start" and not g:
@@ -5174,6 +5260,7 @@ async def on_startup(app: web.Application):
     for table in ("withdrawals", "item_wd"):
         await pool.execute(f"UPDATE {table} SET status='check' WHERE status='sending'")
     http = aiohttp.ClientSession()
+    auto_start(floors_warmer())
     app["arena_task"] = asyncio.create_task(arena_loop())
     app["rocket_task"] = asyncio.create_task(rocket_loop())
     app["gifts_task"] = asyncio.create_task(fetch_gifts())
