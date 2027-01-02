@@ -4236,6 +4236,14 @@ def mine_mult(cnt, k):
 TON_STARS = float(os.environ.get("TON_STARS", "0"))   # сколько ⭐ стоит 1 TON
 ARENA_FEE = 0.15
 FLOORS = {}                                           # подарок -> (время, {модель: цена в центах ⭐})
+MARKET_IMG = {}                                       # (подарок, модель) -> картинка из ответа MarketApp
+
+
+def market_image(value: dict):
+    """Ссылка на картинку модели, если MarketApp её прислал."""
+    return next((x for k, x in value.items() if isinstance(x, str) and x.startswith("https://")
+                 and (re.search(r"image|img|photo|preview|thumb", k, re.I)
+                      or re.search(r"\.(png|webp|jpe?g)$", x.split("?")[0], re.I))), None)
 
 
 async def nft_prices(gift: str) -> dict:
@@ -4246,6 +4254,11 @@ async def nft_prices(gift: str) -> dict:
         cols = await market_get("gifts/")
         col = find_col(cols, gift)
         attrs = (await market_get(col["address"] + "/attributes/"))["attributes"]
+        for a in attrs:
+            if a["trait_type"].lower() == "model":
+                for v in a["values"]:
+                    if url := market_image(v):
+                        MARKET_IMG[nft_key(gift), nft_key(v["value"])] = url
         data = {nft_key(v["value"]): int(int(v["floor"]) / 1e9 * TON_STARS * 100)
                 for a in attrs if a["trait_type"].lower() == "model"
                 for v in a["values"] if v.get("floor")}
@@ -4402,13 +4415,13 @@ async def wdi_decide(c: CallbackQuery):
 async def nft_card(r) -> dict:
     if r["gift"] == "__gift":
         return gift_card(r["model"], r["price"], r["id"])
-    price = NFT_PRICES.get((r["gift"], r["model"]))
-    if not price:
-        price = (await nft_prices(r["gift"])).get(nft_key(r["model"]), 0)
+    floors = await nft_prices(r["gift"])               # заодно запоминает картинки MarketApp
+    price = NFT_PRICES.get((r["gift"], r["model"])) or floors.get(nft_key(r["model"]), 0)
     return {"id": r["id"], "name": r["gift"], "model": r["model"], "cents": price,
             "nowd": (r["gift"], r["model"]) in NFT_NOWD,
             "price": fmt(price) if price else None,
-            "sell": fmt(int(price * NFT_SELL_RATE)) if int(price * NFT_SELL_RATE) > 0 else None, "img": nft_url(r["gift"], r["model"], "png")}
+            "sell": fmt(int(price * NFT_SELL_RATE)) if int(price * NFT_SELL_RATE) > 0 else None, "img": MARKET_IMG.get((nft_key(r["gift"]), nft_key(r["model"])))
+            or nft_url(r["gift"], r["model"], "png"), "img2": nft_url(r["gift"], r["model"], "png")}
 
 
 async def do_upgrade(uid, u, body, client, out):

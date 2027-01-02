@@ -137,8 +137,36 @@ nav .mid,nav .mid.on{flex:0 0 66px;height:66px;margin:-14px 4px -6px;border-radi
 <main id="games" hidden>
 <div class="title"><button class="link" onclick="tab(EXTRA[game]?0:4)">‹ Назад</button><h2 id="title"></h2><span></span></div>
 <div id="tabs" hidden></div><div id="stage"></div><p id="msg" aria-live="polite"></p><div id="plist"></div>
+<style>
+#usheet{position:fixed;inset:0;z-index:1000;background:#0009;display:flex;align-items:flex-end}#usheet[hidden]{display:none}
+#usheet .box{width:100%;max-width:480px;margin:0 auto;height:90%;display:flex;flex-direction:column;background:#0c0e1b;border:1px solid #ffffff1a;border-radius:36px 36px 0 0;padding:14px 12px calc(12px + env(safe-area-inset-bottom,0px));box-sizing:border-box;color:#fff}
+#usheet button{border:0;margin:0;width:auto;color:#fff;font:600 16px/1.2 inherit;cursor:pointer}
+#usheet .top{display:grid;grid-template-columns:48px 1fr 48px;align-items:center}#usheet .tb{justify-self:center;display:flex;background:#171b2d;border-radius:99px;padding:4px}
+#usheet .tb button{background:none;color:#6f7794;padding:12px 22px;border-radius:99px}#usheet .tb button.on{background:#3d82f7;color:#fff}
+#usheet .x{width:48px;height:48px;padding:0;border-radius:50%;background:#171b2d;color:#8b94b3;font-size:24px}
+#usheet .sort{align-self:flex-end;background:#171b2d;border-radius:99px;padding:12px 18px;margin:12px 0}
+#usheet .grid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:max-content;gap:8px;padding-bottom:8px}
+#usheet .it{background:#171b2d;border:2px solid transparent;border-radius:24px;padding:0 0 10px;min-width:0}#usheet .it.on{border-color:#3d82f7}#usheet .it.dim{opacity:.4}
+#usheet .art{aspect-ratio:1;border-radius:22px;display:flex;align-items:center;justify-content:center;font-size:48px;overflow:hidden;margin-bottom:10px;background:radial-gradient(circle,var(--a),var(--b))}
+#usheet .art>*{width:72%;height:72%;object-fit:contain;font-style:normal;display:flex;align-items:center;justify-content:center}
+#usheet .next{width:100%;background:#3d82f7;border-radius:99px;padding:18px;margin-top:8px}
+</style>
+<style>
+#upstake{display:none}body.s-upgrade #upstake{display:block}
+body.s-upgrade #stakecard>:not(#upstake){display:none!important}
+body.s-upgrade #uplist,body.s-upgrade #agifts,body.s-upgrade .card:has(>#picks){display:none!important}
+#upstake .title{display:flex;justify-content:space-between;color:#8c9abb}#upstake .title b{color:#fff}
+#uprange{-webkit-appearance:none;appearance:none;width:100%;height:28px;margin:12px 0;padding:0;border:0;border-radius:99px;background:linear-gradient(90deg,#3d82f7 var(--p,0%),#101424 var(--p,0%))}
+#uprange::-webkit-slider-thumb{-webkit-appearance:none;width:34px;height:34px;border-radius:50%;background:#fff;border:3px solid #3d82f7}
+#uprange::-moz-range-thumb{width:28px;height:28px;border-radius:50%;background:#fff;border:3px solid #3d82f7}
+#upchips{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+body.s-upgrade #upchips button{margin:0;width:auto;min-width:0;padding:12px 0;border-radius:99px;border:1px solid #ffffff14;background:#161e31;color:#fff;font-size:13px;white-space:nowrap}
+body.s-upgrade #upchips button.on{border-color:#3d82f7}body.s-upgrade #upchips button:disabled,#uprange:disabled{opacity:.45}
+body.s-upgrade #go.off{opacity:.5}
+</style>
+<div id="usheet" hidden><div class="box"><div class="top"><span></span><div class="tb"><button>Отдаю</button><button>Получаю</button></div><button class="x" aria-label="Закрыть">✕</button></div><button class="sort"></button><div class="grid"></div><button class="next">Продолжить</button></div></div>
 <div id="throws"></div><div class="card" id="upbox" hidden><div id="slots2"><button class="slot" id="us0"></button><span aria-hidden="true">›</span><button class="slot" id="us1"></button></div><div id="uplist"></div><select hidden id="upitem" aria-label="Что ставим"></select><select hidden id="uptarget" aria-label="Что хотим получить"></select></div><div id="agifts" aria-label="Чем ставим" hidden></div><div class="card"><div id="picks"></div></div>
-<div class="card"><div class="title"><span>Ставка</span><b id="stake">…</b></div><p></p><div id="chips"></div><div id="own"><input id="ownbet" inputmode="decimal" enterkeyhint="done" maxlength="8" placeholder="Своя ставка, ⭐" aria-label="Своя ставка в звёздах"><button id="ownok">ОК</button></div></div>
+<div class="card" id="stakecard"><div id="upstake"><div class="title"><span>Ставка звёздами</span><b id="upval">0 / 0 ⭐</b></div><input type="range" id="uprange" min="0" max="1" step="1" value="0" aria-label="Ставка звёздами"><div id="upchips"><button data-v="25">25 ⭐</button><button data-v="50">50 ⭐</button><button data-v="75">75 ⭐</button><button data-v="100">100 ⭐</button><button data-v="">Макс</button></div></div><div class="title"><span>Ставка</span><b id="stake">…</b></div><p></p><div id="chips"></div><div id="own"><input id="ownbet" inputmode="decimal" enterkeyhint="done" maxlength="8" placeholder="Своя ставка, ⭐" aria-label="Своя ставка в звёздах"><button id="ownok">ОК</button></div></div>
 <button class="main" id="go">Играть</button>
 <details class="card" id="fair"><summary>Проверка честности</summary>
 <p>Хеш следующего раунда: <b id="fhash">…</b></p>
@@ -620,7 +648,7 @@ async function arena(a){
 function ring(ch){
   const p=ch*360;
   $('stage').className='';
-  $('stage').innerHTML=`<div><div id="ring" style="background:conic-gradient(#4c7cf3,#46e0a0 ${p}deg,#242a48 0)"></div><div id="hub"><b>${(ch*100).toFixed(1)}%</b><span>${ch?'шанс, приз ×'+(1/ch).toFixed(2):'выберите цель'}</span></div><div id="ndl"></div></div>`;
+  $('stage').innerHTML=`<div><div id="ring" style="background:conic-gradient(#4c7cf3,#46e0a0 ${p}deg,#242a48 0)"></div><div id="hub"><b>${(ch*100).toFixed(1)}%</b><span>${ch?'шанс, приз ×'+(1/ch).toFixed(2):'выбери NFT'}</span></div><div id="ndl"></div></div>`;
 }
 let upSide=1;
 function upTile(cls,n,name,price){
@@ -636,19 +664,54 @@ function paint(){
   ids.forEach((id,side)=>{
     const n=all[side].find(i=>i.id==$(id).value), empty=side?'Нет цели':'Звёзды';
     const t=upTile('slot'+(side==upSide?' on':''),n,n?'':empty,!n&&!side?cards.total+' ⭐':'');
-    t.id='us'+side; t.disabled=busy; t.onclick=()=>{upSide=side;paint()}; $('us'+side).replaceWith(t);
+    if(!n) t.replaceChildren(); t.id='us'+side; t.disabled=busy; t.onclick=()=>sheetOpen(side); $('us'+side).replaceWith(t);
   });
-  const list=upSide?all[1]:[null,...all[0]];
-  $('uplist').replaceChildren(...list.map(n=>{
-    const t=upTile('pick'+((n?n.id:'')==$(ids[upSide]).value?' on':''),n,'',n?'':cards.total+' ⭐');
-    t.disabled=busy; t.onclick=()=>{$(ids[upSide]).value=n?n.id:''; $('msg').textContent=''; odds()}; return t;
+  sheetDraw();
+}
+function upStake(){
+  const bal=Math.floor(parseFloat($('bal').textContent.replace(/[^\d.]/g,''))||0), r=$('uprange'), v=cards.total||0;
+  r.max=Math.max(bal,1); r.value=Math.min(v,bal); r.disabled=!bal; r.style.setProperty('--p',(bal?Math.min(v/bal,1)*100:0)+'%');
+  $('upval').textContent=v+' / '+bal+' ⭐';
+  $('upchips').querySelectorAll('button').forEach(b=>{const x=+b.dataset.v||bal; b.disabled=!bal||x>bal; b.classList.toggle('on',!!bal&&!!b.dataset.v&&x==v)});
+}
+$('uprange').oninput=e=>$('upval').textContent=e.target.value+' / '+e.target.max+' ⭐';
+$('uprange').onchange=e=>{agift=null; setStake(Math.max(1,+e.target.value)*100)};
+$('upchips').onclick=e=>{const b=e.target.closest('button'); if(!b) return;
+  const x=+b.dataset.v||+$('uprange').max; agift=null; setStake(x*100)};
+let upAsc=true;
+const TINT=[['#8cc8d2','#47859a'],['#9bd8a4','#4d9263'],['#e8a8c8','#b35788'],['#efc468','#bb8134'],['#eaa17c','#b55b40'],['#8fb0ea','#496cc0']];
+function sheetDraw(){
+  const s=$('usheet'); if(s.hidden) return;
+  s.querySelectorAll('.tb button').forEach((b,i)=>{b.className=i==upSide?'on':''; b.onclick=()=>{upSide=i;paint()}});
+  s.querySelector('.sort').textContent=(upAsc?'Сначала дешёвые':'Сначала дорогие')+' ⇅';
+  const sel=$(upSide?'uptarget':'upitem'), own=cards.items?.find(i=>i.id==$('upitem').value), v=own?own.cents:cards.total*100;
+  const list=((upSide?cards.targets:cards.items)||[]).filter(n=>n.price).sort((a,b)=>upAsc?a.cents-b.cents:b.cents-a.cents);
+  if(!upSide) list.unshift(null);                       // null = ставка звёздами
+  const grid=s.querySelector('.grid'), y=grid.scrollTop;
+  grid.replaceChildren(...list.map(n=>{
+    const el=(t,c)=>{const e=document.createElement(t); if(c) e.className=c; return e};
+    const key=String(n?n.id:''), c=el('button','it'+(key==sel.value?' on':'')+(upSide&&v>n.cents*.8?' dim':'')), art=el('div','art');
+    const pic=el(n?.img?'img':'i'), t=TINT[[...(n?n.name+n.model:'star')].reduce((h,ch)=>h+ch.charCodeAt(0),0)%TINT.length];
+    art.style.setProperty('--a',t[0]); art.style.setProperty('--b',t[1]); art.append(pic);
+    if(n?.img){pic.alt=n.name+' '+n.model; pic.loading='lazy'; pic.onerror=()=>{pic.onerror=null; if(n.img2) pic.src=n.img2}; pic.src=n.img}
+    else{pic.textContent=n?n.emoji||'🎁':'⭐'; queueMicrotask(()=>sticker(pic,n?n.anim:'star'))}
+    const p=el('span'); p.textContent='⭐ '+(n?n.price:cards.total);
+    c.append(art,p); c.onclick=()=>{sel.value=key; $('msg').textContent=''; odds()}; return c;
   }));
-  if(!upSide&&!all[0].length) $('uplist').insertAdjacentHTML('beforeend','<div class="noduck"><img src="assets/empty-duck.webp" alt="">У вас пока нет подарков</div>');
+  grid.scrollTop=y;
+}
+function sheetOpen(side){
+  upSide=side; const s=$('usheet'); document.body.append(s); s.hidden=false;
+  s.querySelector('.x').onclick=()=>s.hidden=true;
+  s.querySelector('.sort').onclick=()=>{upAsc=!upAsc; sheetDraw()};
+  s.querySelector('.next').onclick=()=>{ if(!upSide){upSide=1;paint()} else s.hidden=true };
+  paint();
 }
 function odds(){
   const own=cards.items?.find(i=>i.id==$('upitem').value), t=cards.targets?.find(i=>i.id==$('uptarget').value);
   const v=own?own.cents:cards.total*100, raw=t?.cents?v/t.cents:0, high=raw>.8, ch=high?0:raw*(t?.k||1);
-  ring(ch); $('go').textContent=high?'Выберите цель дороже':ch?'Апгрейд, шанс '+(ch*100).toFixed(1)+'%':'Нет цели с ценой';
+  ring(ch); $('go').textContent=high?'Выберите цель дороже':'Апгрейдить';
+  $('go').classList.toggle('off',!ch); upStake();
   paint();
 }
 function fill(r){
@@ -656,12 +719,12 @@ function fill(r){
   const opt_=(v,t)=>new Option(t,v), label=n=>n.name+' '+n.model+' · '+n.price+' ⭐';
   const keep=[$('upitem').value,$('uptarget').value];
   $('upitem').replaceChildren(opt_('','Звёзды: '+r.total+' ⭐'),...r.items.filter(n=>n.price).map(n=>opt_(n.id,label(n))));
-  $('uptarget').replaceChildren(...r.targets.filter(n=>n.price).map(n=>opt_(n.id,label(n))));
+  $('uptarget').replaceChildren(opt_('','Выбрать'),...r.targets.filter(n=>n.price).map(n=>opt_(n.id,label(n))));
   ['upitem','uptarget'].forEach((id,i)=>{if([...$(id).options].some(o=>o.value==keep[i])) $(id).value=keep[i]});
   // по умолчанию берём самую дешёвую цель, доступную для этой ставки
   const own=r.items.find(i=>i.id==$('upitem').value), v=own?own.cents:cards.total*100;
   const ok=r.targets.filter(n=>n.price&&v<=n.cents*.8);
-  if(ok.length&&!ok.some(n=>n.id==$('uptarget').value)) $('uptarget').value=ok[0].id;
+  if(!ok.some(n=>n.id==keep[1])) $('uptarget').value='';
   paint();
 }
 $('upitem').onchange=$('uptarget').onchange=odds;
