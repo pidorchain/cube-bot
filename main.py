@@ -2260,7 +2260,7 @@ def admin_kb():
         [ib("➕ Выдать валюту", "adm:give"), ib("➖ Списать валюту", "adm:take")],
         [ib("🔎 Игрок по ID", "adm:info")],
         [ib("📢 Каналы подписки", "subch:list")],
-        [ib("💎 Цены NFT", "nftp:list")],
+        [ib("➕ Добавить NFT", "na:open"), ib("💎 Цены NFT", "nftp:list")],
         [ib("📨 Рассылка", "bc:new")],
         [ib("📊 Статистика", "st:show"), ib("🏆 Турнир", "st:tour")],
         [ib("🗳 Новое голосование", "poll:new"), ib("🏁 Завершить", "poll:end")],
@@ -2909,6 +2909,13 @@ async def admin_input(m: Message):
     mode = ADMIN_STATE[uid]
     if mode.startswith("nftprice:"):
         return await admin_nft_price(m, int(mode.split(":")[1]))
+    if mode == "nftq":
+        NFT_PICK[uid] = {"q": m.text.strip()}
+        text, kb = gifts_screen(uid)
+        return await m.answer(text, reply_markup=kb, parse_mode=None)
+    if mode == "nftm" and NFT_PICK.get(uid, {}).get("gift"):
+        models = [x.strip() for x in m.text.split(",") if x.strip()]
+        return await add_picked(m, uid, NFT_PICK[uid]["gift"], models)
     if mode == "info":
         mt = ADMIN_ID_RE.match(m.text)
         if not mt:
@@ -3761,7 +3768,7 @@ async def market_models(gift: str) -> list:
     if not MARKETAPP_TOKEN:
         raise ValueError("не задан MARKETAPP_TOKEN")
     cols = await market_get("gifts/")
-    col = next((c for c in cols if nft_key(c["name"]) in (nft_key(gift), nft_key(gift) + "s")), None)
+    col = find_col(cols, gift)
     if not col:
         raise ValueError("такого подарка на MarketApp нет")
     attrs = (await market_get(col["address"] + "/attributes/"))["attributes"]
@@ -3801,8 +3808,153 @@ async def nft_add(m: Message, command: CommandObject):
         await m.answer(f"❌ {e or type(e).__name__}", parse_mode=None)
 
 
+# ---------- добавление NFT кнопками ----------
+NFT_GIFTS = """Algorithm Cup,Artisan Brick,Astral Shard,B-Day Candle,Berry Box,Big Year,Bling Binky,Bonded Ring,Bow Tie,Bunny Muffin,Candy Cane,Chill Flame,Clover Pin,Cookie Heart,Crystal Ball,Cupid Charm,Desk Calendar,Diamond Ring,Durov’s Cap,Durov’s Glasses,Easter Egg,Electric Skull,Eternal Candle,Eternal Rose,Evil Eye,Faith Amulet,Fine Pen,Flying Broom,Fresh Socks,Gem Signet,Genie Lamp,Ginger Cookie,Hanging Star,Happy Brownie,Heart Locket,Heroic Helmet,Hex Pot,Holiday Drink,Homemade Cake,Hypno Lollipop,Ice Cream,Input Key,Instant Ramen,Intelligence Cup,Ion Gem,Ionic Dryer,Jack-in-the-Box,Jelly Bunny,Jester Hat,Jingle Bells,Jolly Chimp,Joyful Bundle,Khabib’s Papakha,Kissed Frog,Liberty Figure,Light Sword,Lol Pop,Loot Bag,Love Candle,Love Potion,Low Rider,Lucky Locket,Lunar Snake,Lush Bouquet,Mad Pumpkin,Magic Potion,Mighty Arm,Mini Oscar,Mirage Lamp,Money Pot,Mood Pack,Moon Pendant,Mousse Cake,Myth Mask,Nail Bracelet,Neko Helmet,Party Sparkler,Perfume Bottle,Pet Snake,Plush Pepe,Pool Float,Precious Peach,Pretty Posy,Rare Bird,Record Player,Resistance Dog,Restless Jar,Sakura Flower,Santa Hat,Scared Cat,Sharp Tongue,Signet Ring,Skull Flower,Sky Stilettos,Sleigh Bell,Snake Box,Snoop Cigar,Snoop Dogg,Snow Globe,Snow Mittens,Spiced Wine,Spring Basket,Spy Agaric,Star Notepad,Stellar Rocket,Surge Board,Swag Bag,Swiss Watch,Tama Gadget,Timeless Book,Top Hat,Toy Bear,Trapped Heart,UFC Strike,Valentine Box,Vice Cream,Victory Medal,Vintage Cigar,Voodoo Doll,Westside Sign,Whip Cupcake,Winter Wreath,Witch Hat,Xmas Stocking""".split(",")
+NFT_PICK = {}            # админ -> {"q": поиск, "gift": подарок, "models": [...], "sel": выбранные}
+
+
+def find_col(cols: list, gift: str):
+    """Коллекция MarketApp по названию подарка (там они во множественном числе)."""
+    k = nft_key(gift)
+    forms = {k, k + "s", k + "es", k[:-1] + "ies", k.replace("jackin", "jacksin")}
+    return next((c for c in cols if nft_key(c["name"]) in forms), None)
+
+
+def nft_rows(items: list, page: int, button, nav: str):
+    """Страница кнопок в две колонки с листанием."""
+    pages = max(1, (len(items) + 15) // 16)
+    page = max(0, min(page, pages - 1))
+    btns = [button(i, x) for i, x in items[page * 16:page * 16 + 16]]
+    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    if pages > 1:
+        rows.append([ib("◀️", f"{nav}:{(page - 1) % pages}"), ib(f"{page + 1}/{pages}", "noop"),
+                     ib("▶️", f"{nav}:{(page + 1) % pages}")])
+    return rows
+
+
+def gifts_screen(uid: int, page: int = 0):
+    q = nft_key(NFT_PICK.get(uid, {}).get("q", ""))
+    items = [(i, n) for i, n in enumerate(NFT_GIFTS) if q in nft_key(n)]
+    rows = nft_rows(items, page, lambda i, n: ib(n, f"na:s:{i}"), "na:g")
+    if q:
+        rows.append([ib("✖️ Сбросить поиск", "na:new")])
+    text = "Выберите подарок или напишите часть названия для поиска." if items else "Ничего не найдено, напишите иначе."
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def models_screen(uid: int, page: int = 0):
+    p = NFT_PICK[uid]
+    p["page"] = page
+    rows = nft_rows(list(enumerate(p["models"])), page,
+                    lambda i, n: ib(("✅ " if i in p["sel"] else "") + n, f"na:t:{i}"), "na:p")
+    if p["sel"]:
+        rows.append([ib(f"📤 Добавить с выводом ({len(p['sel'])})", "na:ok:1")])
+        rows.append([ib(f"🚫 Добавить только на продажу ({len(p['sel'])})", "na:ok:0")])
+    rows.append([ib("⬅️ К подаркам", "na:new")])
+    return f"{p['gift']}\n\nОтметьте модели, затем выберите вариант.", InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def add_nft_model(gift: str, model: str) -> bool:
+    """Проверяет, что модель существует, и сохраняет её."""
+    async with http.get(nft_url(gift, model, "png"), timeout=aiohttp.ClientTimeout(total=20)) as r:
+        if r.status != 200 or not r.content_type.startswith("image/"):
+            return False
+    await pool.execute("INSERT INTO nft_models(gift,model) VALUES($1,$2) ON CONFLICT DO NOTHING", gift, model)
+    return True
+
+
+async def choose_gift(m: Message, uid: int, gift: str):
+    p = NFT_PICK[uid] = {"gift": gift, "models": [], "sel": set()}
+    try:
+        p["models"] = await market_models(gift)
+    except Exception as e:
+        logging.warning("nft models: %r", e)
+    if p["models"]:
+        ADMIN_STATE.pop(uid, None)
+        text, kb = models_screen(uid)
+        return await m.answer(text, reply_markup=kb, parse_mode=None)
+    ADMIN_STATE[uid] = "nftm"          # MarketApp недоступен: названия моделей вводятся текстом
+    await m.answer(f"{gift}\n\nСписок моделей не загрузился. Напишите названия через запятую.", parse_mode=None)
+
+
+async def add_picked(m: Message, uid: int, gift: str, models: list):
+    """Добавляет модели по названиям и спрашивает вариант для каждой."""
+    for model in models[:20]:
+        try:
+            ok = await add_nft_model(gift, model)
+        except Exception as e:
+            logging.warning("nft add: %r", e)
+            ok = False
+        if not ok:
+            await m.answer(f"❌ {model}: не найдена, проверьте написание", parse_mode=None)
+            continue
+        await ask_nft_mode(m, await pool.fetchrow("SELECT * FROM nft_models WHERE gift=$1 AND model=$2", gift, model))
+
+
+@dp.callback_query(F.data.startswith("na:"))
+async def nft_add_nav(c: CallbackQuery):
+    uid = c.from_user.id
+    if not is_admin(uid):
+        return await c.answer()
+    AWAIT_NICK.discard(uid)
+    CHECK_STATE.pop(uid, None)
+    _, act, *arg = c.data.split(":")
+    n = int(arg[0]) if arg else 0
+    await c.answer()
+    if act in ("open", "new"):
+        NFT_PICK.pop(uid, None)
+        ADMIN_STATE[uid] = "nftq"
+        text, kb = gifts_screen(uid)
+        if act == "open":
+            return await c.message.answer(text, reply_markup=kb, parse_mode=None)
+        return await c.message.edit_text(text, reply_markup=kb, parse_mode=None)
+    if act == "g":
+        ADMIN_STATE[uid] = "nftq"
+        text, kb = gifts_screen(uid, n)
+        return await c.message.edit_text(text, reply_markup=kb, parse_mode=None)
+    if act == "s":
+        return await choose_gift(c.message, uid, NFT_GIFTS[n])
+    p = NFT_PICK.get(uid)
+    if not p or not p.get("models"):
+        return await c.message.answer("Список устарел, откройте /admin → «➕ Добавить NFT»", parse_mode=None)
+    if act == "p":
+        text, kb = models_screen(uid, n)
+    elif act == "t":
+        if n not in p["sel"] and len(p["sel"]) >= 20:
+            return await c.message.answer("За один раз можно добавить не больше 20 моделей")
+        p["sel"] ^= {n}
+        text, kb = models_screen(uid, p["page"])
+    elif act == "ok" and p["sel"]:
+        sel, p["sel"] = sorted(p["sel"]), set()      # защита от двойного нажатия
+        out = []
+        for i in sel:
+            gift, model = p["gift"], p["models"][i]
+            try:
+                if not await add_nft_model(gift, model):
+                    out.append(f"❌ {model}: нет картинки, не добавлена")
+                    continue
+                await set_nft_mode(gift, model, n == 1)
+                out.append(f"✅ {model}: {nft_mode_text(gift, model)}")
+            except Exception as e:
+                logging.warning("nft add: %r", e)
+                out.append(f"❌ {model}: ошибка, попробуйте ещё раз")
+        await c.message.answer(p["gift"] + "\n" + "\n".join(out), parse_mode=None)
+        text, kb = models_screen(uid, p["page"])
+    else:
+        return
+    await c.message.edit_text(text, reply_markup=kb, parse_mode=None)
+
+
 def nft_mode_text(gift: str, model: str) -> str:
     return "🚫 только продажа" if (gift, model) in NFT_NOWD else "📤 можно вывести"
+
+
+async def set_nft_mode(gift: str, model: str, can_withdraw: bool):
+    if can_withdraw:
+        await pool.execute("DELETE FROM nft_nowd WHERE gift=$1 AND model=$2", gift, model)
+    else:
+        await pool.execute("INSERT INTO nft_nowd(gift,model) VALUES($1,$2) ON CONFLICT DO NOTHING", gift, model)
+    await load_nft_prices()
 
 
 async def ask_nft_mode(m: Message, r):
@@ -3821,12 +3973,7 @@ async def nft_mode_set(c: CallbackQuery):
     if not r:
         return await c.answer("Модель не найдена", show_alert=True)
     # отдельная таблица: запрет остаётся у выигранных предметов даже после /nftdel
-    if can == "1":
-        await pool.execute("DELETE FROM nft_nowd WHERE gift=$1 AND model=$2", r["gift"], r["model"])
-    else:
-        await pool.execute("INSERT INTO nft_nowd(gift,model) VALUES($1,$2) ON CONFLICT DO NOTHING",
-                           r["gift"], r["model"])
-    await load_nft_prices()
+    await set_nft_mode(r["gift"], r["model"], can == "1")
     await c.answer("Сохранено")
     await c.message.edit_text(f"{r['gift']} | {r['model']}: {nft_mode_text(r['gift'], r['model'])}\n"
                               f"Изменить: /nftmode {r['id']}", parse_mode=None)
@@ -4097,7 +4244,7 @@ async def nft_prices(gift: str) -> dict:
         return data
     try:
         cols = await market_get("gifts/")
-        col = next(c for c in cols if nft_key(c["name"]) in (nft_key(gift), nft_key(gift) + "s"))
+        col = find_col(cols, gift)
         attrs = (await market_get(col["address"] + "/attributes/"))["attributes"]
         data = {nft_key(v["value"]): int(int(v["floor"]) / 1e9 * TON_STARS * 100)
                 for a in attrs if a["trait_type"].lower() == "model"
