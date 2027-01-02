@@ -203,7 +203,7 @@ body.s-upgrade #go.off{opacity:.5}
 <div id="dep" hidden><div><h2>Пополнение</h2>
 <div id="packs"></div>
 <input id="depsum" inputmode="numeric" maxlength="5" placeholder="Своя сумма, ⭐">
-<p id="depmsg" aria-live="polite"></p><button class="main" id="depsend">Пополнить</button><p><button class="link" onclick="$('dep').hidden=true">Закрыть</button></p></div></div>
+<p id="depmsg" aria-live="polite"></p><button class="main" id="depnft" hidden>🎁 Пополнить NFT-подарком</button><p id="depnfthint" hidden>Отправьте NFT-подарок со своего аккаунта, он появится в инвентаре.</p><button class="main" id="depsend">Пополнить</button><p><button class="link" onclick="$('dep').hidden=true">Закрыть</button></p></div></div>
 <div id="sheet"><div><span class="pill" id="won"></span><div id="icon"></div><h2>Победа!</h2><p id="sum"></p>
 <button class="main" onclick="$('sheet').className=''">Забрать</button></div></div>
 <script>
@@ -891,6 +891,11 @@ $('animbtn').onclick=()=>{
 };
 animLabel();
 document.querySelectorAll('[data-e]').forEach(e=>anim(e,e.dataset.e)); $('plus').onclick=()=>{$('depmsg').textContent='';$('dep').hidden=false};
+fetch('api/nftdep').then(r=>r.json()).then(j=>{
+  if(!j.url) return;
+  $('depnft').hidden=$('depnfthint').hidden=false;
+  $('depnft').onclick=()=>window.Telegram.WebApp.openTelegramLink(j.url);
+}).catch(()=>{});
 async function topup(stars,chat){
   const r=await fetch('api/topup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData,stars,chat})});
   return r.json();

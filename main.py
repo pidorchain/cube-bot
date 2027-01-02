@@ -1829,6 +1829,62 @@ async def remember_nft(msg: dict):
     async with pool.acquire() as conn:
         await set_setting(conn, f"biznft:{owned}", json.dumps(keep, ensure_ascii=False))
     await notify(ADMIN_ID, f"📥 Запомнил NFT {name} для автовыдачи")
+    try:
+        await credit_nft(msg, info)
+    except Exception:
+        logging.exception("депозит NFT")
+        await notify(ADMIN_ID, f"⚠️ Депозит NFT {name}: ошибка. Проверьте баланс игрока "
+                               f"{msg['from']['id']} и при необходимости выдайте вручную")
+
+
+async def credit_nft(msg: dict, info: dict):
+    """Депозит NFT: подарок попадает в инвентарь отправителя."""
+    sender = msg["from"]
+    uid = sender["id"]
+    if not STARS_ON or uid == ADMIN_ID or sender.get("is_bot"):
+        return
+    gift = str(info.get("gift", {}).get("base_name", ""))
+    model = str(info.get("gift", {}).get("model", {}).get("name", ""))
+    title = html.escape(f"{gift} ({model})")
+    # только передача и перепродажа; выкуп по предложению и апгрейд депозитом не считаются
+    if info.get("origin", "transfer") not in ("transfer", "resale"):
+        return await notify(ADMIN_ID, f"⚠️ NFT {title} от {uid}: origin={html.escape(str(info['origin']))}, "
+                                      "не зачислен автоматически")
+    if not gift or not model:
+        return await notify(ADMIN_ID, f"⚠️ NFT {title} от {uid}: нет названия или модели, не зачислен")
+    # названия берём из каталога, если модель в нём есть: по ним ищется цена
+    for r in await pool.fetch("SELECT gift,model FROM nft_models"):
+        if (nft_key(r["gift"]), nft_key(r["model"])) == (nft_key(gift), nft_key(model)):
+            gift, model = r["gift"], r["model"]
+            break
+    await get_user(uid)
+    async with pool.acquire() as conn, conn.transaction():
+        # повторная доставка того же сообщения не зачислится дважды
+        new = await conn.fetchval(
+            "INSERT INTO settings(key, value) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING 1",
+            f"nftdep:{uid}:{msg['message_id']}", f"{gift} | {model}")
+        if not new:
+            return
+        await conn.execute("INSERT INTO inv(uid,gift,model) VALUES($1,$2,$3)", uid, gift, model)
+    await notify(uid, f"✅ {title} добавлен в инвентарь")
+    await notify(ADMIN_ID, f"💎 Депозит NFT {title} от {uid}: добавлен в инвентарь")
+
+
+async def nft_dep_url() -> str:
+    """Ссылка на аккаунт, который принимает NFT: тот, что подключён к боту."""
+    if not STARS_ON or not await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'"):
+        return ""
+    name = os.environ.get("NFT_DEPOSIT_USERNAME", "").strip().lstrip("@")
+    if not name:
+        try:
+            name = (await fetch_chat(ADMIN_ID)).get("username", "")
+        except Exception as e:
+            logging.warning("username для депозита NFT: %s", e)
+    return f"https://t.me/{name}" if name else ""
+
+
+async def webapp_nftdep(request: web.Request):
+    return web.json_response({"url": await nft_dep_url()})
 
 
 @web.middleware
@@ -3694,6 +3750,9 @@ async def stars_menu(ev, uid):
     lang = (await get_user(uid))["lang"]
     btns = [ib(f"{n} ⭐", f"stars:{n}") for n in STAR_PACKS if n <= STAR_MAX]
     rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    if url := await nft_dep_url():
+        label = "🎁 Пополнить NFT" if lang == "ru" else "🎁 Deposit NFT"
+        rows.append([InlineKeyboardButton(text=label, url=url)])
     rows.append([ib(T(lang, "back"), "m:main")])
     await show(ev, T(lang, "stars_title", p=f"{100 / STAR_C:g}", mx=STAR_MAX),
                InlineKeyboardMarkup(inline_keyboard=rows))
@@ -5369,6 +5428,7 @@ def main():
     app.router.add_post("/api/social", webapp_social)
     app.router.add_post("/api/withdraw", webapp_withdraw)
     app.router.add_post("/api/topup", webapp_topup)
+    app.router.add_get("/api/nftdep", webapp_nftdep)
     ANIM_DIR.mkdir(exist_ok=True)
     app.router.add_static("/anim/", ANIM_DIR)
     app.router.add_static("/assets/", Path(__file__).with_name("assets"))
