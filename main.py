@@ -3756,13 +3756,26 @@ def nft_key(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
+MARKET_COLS = [0, []]            # (время, список коллекций): он общий для всех подарков
+
+
 async def market_get(path: str):
-    async with http.get("https://api.marketapp.org/v1/collections/" + path,
-                        headers={"Authorization": MARKETAPP_TOKEN},
-                        timeout=aiohttp.ClientTimeout(total=20)) as r:
-        if r.status != 200:
-            raise ValueError(f"MarketApp ответил {r.status}")
-        return await r.json()
+    if path == "gifts/" and time.time() - MARKET_COLS[0] < 900:
+        return MARKET_COLS[1]
+    for attempt in range(5):
+        async with http.get("https://api.marketapp.org/v1/collections/" + path,
+                            headers={"Authorization": MARKETAPP_TOKEN},
+                            timeout=aiohttp.ClientTimeout(total=20)) as r:
+            if r.status == 429 and attempt < 4:      # слишком часто: ждём и повторяем
+                wait = r.headers.get("Retry-After", "")
+                await asyncio.sleep(min(int(wait), 30) if wait.isdigit() else 2 ** (attempt + 1))
+                continue
+            if r.status != 200:
+                raise ValueError(f"MarketApp ответил {r.status}")
+            data = await r.json()
+            if path == "gifts/":
+                MARKET_COLS[:] = time.time(), data
+            return data
 
 
 async def market_models(gift: str) -> list:
@@ -3952,19 +3965,28 @@ BULK = asyncio.Lock()
 
 
 async def bulk_add(m: Message):
-    """По одной случайной модели на каждый подарок, только на продажу. Уже добавленные подарки не трогает."""
+    """Чтобы у каждого подарка была модель с ценой (иначе её не видно в апгрейде). Новые — только на продажу."""
     async with BULK:
-        have = {r["gift"] for r in await pool.fetch("SELECT DISTINCT gift FROM nft_models")}
-        added, failed = 0, []
+        have = defaultdict(list)
+        for r in await pool.fetch("SELECT gift,model FROM nft_models"):
+            have[r["gift"]].append(r["model"])
+        added, visible, failed = 0, 0, []
         for gift in NFT_GIFTS:
-            if gift in have:
-                continue
             try:
-                models = await market_models(gift)
-                for model in random.sample(models, min(3, len(models))):   # запасные, если нет картинки
+                floors = await nft_prices(gift)
+                old = have.get(gift, [])
+                if any(NFT_PRICES.get((gift, x)) or floors.get(nft_key(x)) for x in old):
+                    visible += 1
+                    continue
+                priced = [x for x in await market_models(gift) if floors.get(nft_key(x))]
+                for model in random.sample(priced, min(3, len(priced))):   # запасные, если нет картинки
                     await set_nft_mode(gift, model, False)                  # запрет ставится до появления модели
                     if await add_nft_model(gift, model):
                         added += 1
+                        visible += 1
+                        for x in old:       # прежние без цены убираем; те, что с выводом, настроены вами
+                            if (gift, x) in NFT_NOWD and x != model:
+                                await pool.execute("DELETE FROM nft_models WHERE gift=$1 AND model=$2", gift, x)
                         break
                 else:
                     failed.append(gift)
@@ -3972,9 +3994,9 @@ async def bulk_add(m: Message):
                 logging.warning("nftall %s: %r", gift, e)
                 failed.append(gift)
             await asyncio.sleep(1)                                          # не заваливаем MarketApp запросами
-        text = f"✅ Добавлено: {added}, все только на продажу."
+        text = f"✅ Видно в апгрейде: {visible} из {len(NFT_GIFTS)}. Добавлено сейчас: {added} (только на продажу)."
         if failed:
-            text += f"\n❌ Не вышло ({len(failed)}): {', '.join(failed)}\nПовторите /nftall, чтобы добрать."
+            text += f"\n❌ Без цены ({len(failed)}): {', '.join(failed)}\nПовторите /nftall позже."
         await m.answer(text[:4000], parse_mode=None, reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[[ib("📋 Настроить вывод", "nl:p:0")]]))
 
@@ -4321,6 +4343,7 @@ def mine_mult(cnt, k):
 TON_STARS = float(os.environ.get("TON_STARS", "0"))   # сколько ⭐ стоит 1 TON
 ARENA_FEE = 0.15
 FLOORS = {}                                           # подарок -> (время, {модель: цена в центах ⭐})
+FLOORS_OK = {}                                        # подарок -> время последней удачной загрузки
 MARKET_IMG = {}                                       # (подарок, модель) -> картинка из ответа MarketApp
 
 
@@ -4349,7 +4372,10 @@ async def nft_prices(gift: str, force: bool = False) -> dict:
                 for v in a["values"] if v.get("floor")}
     except Exception as e:
         logging.warning("цены %s: %r", gift, e)
-        data = {}          # без свежей цены апгрейд этой модели закрыт
+        # сбой не стирает цены моложе часа; повтор через минуту
+        FLOORS[gift] = (time.time() - 840, data if time.time() - FLOORS_OK.get(gift, 0) < 3600 else {})
+        return FLOORS[gift][1]
+    FLOORS_OK[gift] = time.time()
     FLOORS[gift] = (time.time(), data)
     return data
 
