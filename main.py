@@ -2313,19 +2313,33 @@ async def cmd_botbalance(m: Message):
 
 @dp.message(Command("nftgive"), F.chat.type == "private")
 async def nft_give(m: Message, command: CommandObject):
-    """Ручное зачисление: /nftgive ID_игрока Подарок | Модель."""
+    """Ручное зачисление: /nftgive ID_игрока Подарок [| Модель]. Без модели берётся самая дешёвая."""
     if not is_admin(m.from_user.id):
         return
-    mt = re.fullmatch(r"\s*(\d{1,15})\s+([^|]+?)\s*\|\s*([^|]+?)\s*", command.args or "")
+    mt = re.fullmatch(r"\s*(\d{1,15})\s+([^|]+?)\s*(?:\|\s*([^|]+?)\s*)?", command.args or "")
     if not mt:
-        return await m.answer("Формат: /nftgive ID_игрока Подарок | Модель", parse_mode=None)
+        return await m.answer("Формат: /nftgive ID_игрока Подарок, например /nftgive 811 Eternal Rose", parse_mode=None)
     uid = int(mt[1])
     if not STARS_ON or uid == ADMIN_ID:
         return await m.answer("Себе зачислить нельзя, и депозит работает только при STARS_ON", parse_mode=None)
     if not await pool.fetchval("SELECT 1 FROM users WHERE id=$1", uid):
         return await m.answer("Игрок не найден: он должен сначала открыть бота", parse_mode=None)
+    gift, model = mt[2], mt[3]
+    if not model:
+        rows = [r for r in await pool.fetch("SELECT gift,model FROM nft_models")
+                if nft_key(r["gift"]) == nft_key(gift)]
+        if not rows:
+            return await m.answer("Такого подарка нет в каталоге. Проверьте название или укажите модель: "
+                                  "/nftgive ID Подарок | Модель", parse_mode=None)
+        prices = await nft_prices(rows[0]["gift"])
+
+        def price(r):
+            return (NFT_PRICES.get((r["gift"], r["model"])) or prices.get(nft_key(r["model"]))
+                    or float("inf"))
+        best = min(rows, key=price)
+        gift, model = best["gift"], best["model"]
     await credit_nft({"from": {"id": uid}, "message_id": f"manual{m.message_id}"},
-                     {"gift": {"base_name": mt[2], "model": {"name": mt[3]}}})
+                     {"gift": {"base_name": gift, "model": {"name": model}}})
 
 
 @dp.message(Command("bank"))
