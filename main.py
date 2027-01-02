@@ -2225,6 +2225,36 @@ async def reset_balances_confirm(c: CallbackQuery):
     await c.message.edit_text(f"✅ Всё обнулено ({res}).", reply_markup=None)
 
 
+@dp.message(Command("botbalance"), F.chat.type == "private")
+async def cmd_botbalance(m: Message):
+    """Админ: сколько денег лежит на самом боте (Stars и, если подключён, CryptoBot)."""
+    if not is_admin(m.from_user.id):
+        return
+    lines = ["🤖 Баланс бота", ""]
+    try:
+        r = await raw_api("getMyStarBalance")
+        stars = r["amount"] + r.get("nanostar_amount", 0) / 1e9
+        lines.append(f"⭐ Stars: {stars:g}")
+    except Exception as e:
+        logging.warning("getMyStarBalance: %s", e)
+        lines.append("⭐ Stars: не удалось получить")
+    if CP_TOKEN:
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as sess:
+                async with sess.get(f"{CP_HOST}/api/getBalance",
+                                    headers={"Crypto-Pay-API-Token": CP_TOKEN}) as resp:
+                    data = await resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(data.get("error"))
+            coins = [f"{c['currency_code']}: {c['available']}" for c in data["result"]
+                     if float(c["available"]) > 0]
+            lines += ["", "💎 CryptoBot:", *(coins or ["пусто"])]
+        except Exception as e:
+            logging.warning("Crypto Pay getBalance: %s", e)
+            lines += ["", "💎 CryptoBot: не удалось получить"]
+    await m.answer("\n".join(lines), parse_mode=None)
+
+
 @dp.message(Command("bank"))
 async def cmd_bank(m: Message):
     """Админ: сколько вы должны игрокам и в плюсе ли казино."""
