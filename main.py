@@ -1812,7 +1812,7 @@ async def send_item(r, sent: list):
             sent.append(g["star_count"])
         return
     if userbot.SESSION:
-        return await userbot.transfer(r["uid"], r["gift"], r["model"], nft_key, Manual)
+        return await userbot.transfer(r["uid"], r["gift"], await nft_prices(r["gift"]), nft_key, Manual)
     conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
     if not conn_id:
         raise Manual("аккаунт с NFT не подключён к боту")
@@ -1893,13 +1893,18 @@ async def credit_nft(msg: dict, info: dict):
     if info.get("origin", "transfer") not in ("transfer", "resale"):
         return await notify(ADMIN_ID, f"⚠️ NFT {title} от {uid}: origin={html.escape(str(info['origin']))}, "
                                       "не зачислен автоматически")
-    if not gift or not model:
-        return await notify(ADMIN_ID, f"⚠️ NFT {title} от {uid}: нет названия или модели, не зачислен")
-    # названия берём из каталога, если модель в нём есть: по ним ищется цена
-    for r in await pool.fetch("SELECT gift,model FROM nft_models"):
-        if (nft_key(r["gift"]), nft_key(r["model"])) == (nft_key(gift), nft_key(model)):
-            gift, model = r["gift"], r["model"]
-            break
+    if not gift:
+        return await notify(ADMIN_ID, f"⚠️ NFT от {uid}: нет названия, не зачислен")
+    # подарок определяется только по названию: зачисляется самая дешёвая модель коллекции
+    rows = [r for r in await pool.fetch("SELECT gift,model FROM nft_models")
+            if nft_key(r["gift"]) == nft_key(gift)]
+    if not rows:
+        return await notify(ADMIN_ID, f"⚠️ NFT {title} от {uid}: коллекции нет в каталоге, не зачислен")
+    prices = await nft_prices(rows[0]["gift"])
+    best = min(rows, key=lambda r: NFT_PRICES.get((r["gift"], r["model"]))
+               or prices.get(nft_key(r["model"])) or float("inf"))
+    gift, model = best["gift"], best["model"]
+    title = html.escape(f"{gift} ({model})")
     await get_user(uid)
     async with pool.acquire() as conn, conn.transaction():
         # повторная доставка того же сообщения не зачислится дважды

@@ -77,7 +77,7 @@ async def run(pool, credit_nft):
         await asyncio.sleep(15)
 
 
-async def transfer(uid, gift, model, key, manual):
+async def transfer(uid, gift, prices, key, manual):
     """Передаёт NFT игроку. manual: исключение «ничего не отправлено»."""
     if client is None or not client.is_connected():
         raise manual("юзербот не подключён")
@@ -86,7 +86,8 @@ async def transfer(uid, gift, model, key, manual):
                  and (not g.can_transfer_at or g.can_transfer_at.timestamp() <= time.time())]
         if not found:
             raise manual(f"на аккаунте нет {gift}, доступного для передачи")
-        g = min(found, key=lambda x: key(_model(x.gift)) != key(model))
+        # модель не важна: отдаём самую дешёвую из коллекции
+        g = min(found, key=lambda x: prices.get(key(_model(x.gift)), float("inf")))
         try:
             to = await client.get_input_entity(types.PeerUser(uid))
         except ValueError:
