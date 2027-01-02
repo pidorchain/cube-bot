@@ -203,7 +203,7 @@ body.s-upgrade #go.off{opacity:.5}
 <div id="dep" hidden><div><h2>Пополнение</h2>
 <div id="packs"></div>
 <input id="depsum" inputmode="numeric" maxlength="5" placeholder="Своя сумма, ⭐">
-<p id="depmsg" aria-live="polite"></p><button class="main" id="depnft" hidden>🎁 Пополнить NFT-подарком</button><p id="depnfthint" hidden>Отправьте NFT-подарок со своего аккаунта. Он появится в инвентаре после проверки.</p><button class="main" id="depsend">Пополнить</button><p><button class="link" onclick="$('dep').hidden=true">Закрыть</button></p></div></div>
+<p id="depmsg" aria-live="polite"></p><button class="main" id="depnft" hidden>🎁 Пополнить NFT-подарком</button><p id="depnfthint" hidden>Отправьте NFT-подарок со своего аккаунта. Он появится в инвентаре в течение минуты.</p><button class="main" id="depsend">Пополнить</button><p><button class="link" onclick="$('dep').hidden=true">Закрыть</button></p></div></div>
 <div id="sheet"><div><span class="pill" id="won"></span><div id="icon"></div><h2>Победа!</h2><p id="sum"></p>
 <button class="main" onclick="$('sheet').className=''">Забрать</button></div></div>
 <script>
@@ -933,7 +933,7 @@ fetch('api/nftdep').then(r=>r.json()).then(j=>{
   const name='@'+j.url.split('/').pop();
   $('invadd').hidden=false; $('invadd').onclick=$('depnft').onclick;
   document.querySelector('.invto').textContent='Отправьте подарок '+name;
-  $('invhint').textContent='Отправьте NFT-подарок '+name+', после проверки он появится тут.';
+  $('invhint').textContent='Отправьте NFT-подарок '+name+', он появится тут в течение минуты.';
 }).catch(()=>{});
 async function topup(stars,chat){
   const r=await fetch('api/topup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData,stars,chat})});
@@ -1361,6 +1361,9 @@ body.s-arena #atop{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0
 .fly.p0::after{content:"";position:absolute;left:-16px;right:-16px;top:23px;height:10px;border:3px solid #ffd3ee;border-radius:50%;rotate:-18deg}
 .fly b{position:absolute;left:50%;bottom:-12px;translate:-50% 0;z-index:1;padding:2px 9px;border-radius:99px;background:#fff;color:#1b2350;font-size:12px}
 @keyframes fly{from{transform:translateY(-80px)}to{transform:translateY(460px)}}
+body header{position:sticky!important;top:0;z-index:60}
+.gt small.on{position:absolute;left:12px;top:44px;z-index:3;padding:3px 9px;border-radius:99px;background:#0b103099;color:#fff;font-size:12px;font-weight:700}
+.gt small.on::before{content:"● ";color:#8c9abb}.gt small.on.live::before{color:#5fe07a}
 </style>
 <canvas id="snow" aria-hidden="true" style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none"></canvas>
 <script>
@@ -1382,4 +1385,18 @@ body.s-arena #atop{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0
 // хэш по клеткам: повторяет #fhash, где бы его ни обновили
 const fgrid=()=>$('fgrid').replaceChildren(...[...$('fhash').textContent.trim()].map(ch=>{const c=document.createElement('i'); c.textContent=ch; return c}));
 new MutationObserver(fgrid).observe($('fhash'),{childList:true,characterData:true,subtree:true}); fgrid();
+// «N онлайн» на карточках игр
+async function online(){
+  if(document.hidden) return;
+  try{
+    const r=await fetch('api/online',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData,game:$('games').hidden?'':game})});
+    const n=await r.json();
+    for(const g of ['rocket','arena','upgrade','mines','slots']) document.querySelectorAll('.gt[onclick*="\''+g+'\'"]').forEach(c=>{
+      let t=c.querySelector('small.on');
+      if(!t){t=document.createElement('small'); t.className='on'; c.append(t)}
+      t.textContent=(n[g]||0)+' онлайн'; t.classList.toggle('live',!!n[g]);
+    });
+  }catch(e){}
+}
+online(); setInterval(online,15000);
 </script>

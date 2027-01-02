@@ -1721,6 +1721,7 @@ async def wd_input(m: Message):
 # ---------- автовыдача (только на сервере форка, см. STARS_ON) ----------
 AUTO_WD = STARS_ON and os.environ.get("AUTO_WD", "1") == "1"
 AUTO_WD_MAX = int(os.environ.get("AUTO_WD_MAX", "1000"))   # больше этого (в ⭐) — только вручную
+AUTO_WD_DAY = int(os.environ.get("AUTO_WD_DAY", "2000"))   # ⭐ на игрока за сутки без подтверждения
 AUTO_LOCK = asyncio.Lock()    # выдаём по одной заявке, чтобы не отдать один NFT дважды
 AUTO_TASKS = set()
 
@@ -1755,6 +1756,22 @@ def split_stars(total: int, gifts: list):
 
 async def fork_gifts() -> list:
     return (await raw_api("getAvailableGifts"))["gifts"]
+
+
+async def send_balance(r, sent: list):
+    """Вывод звёзд с баланса бота игроку: метод Flashgram withdrawStarBalance."""
+    stars, rest = divmod(r["amount"], 100)
+    if rest or not 0 < stars <= AUTO_WD_MAX:
+        raise Manual("дробная сумма или выше лимита AUTO_WD_MAX")
+    # текущая заявка уже в статусе sending и входит в сумму
+    day = await pool.fetchval(
+        "SELECT COALESCE(SUM(amount),0)::bigint FROM withdrawals WHERE user_id=$1 "
+        "AND status IN ('sending','paid','check') AND created > now() - interval '1 day'", r["user_id"])
+    if day > AUTO_WD_DAY * 100:
+        raise Manual("превышен суточный лимит AUTO_WD_DAY")
+    # request_id не даст списать дважды за одну заявку
+    await raw_api("withdrawStarBalance", user_id=r["user_id"], star_count=stars,
+                  request_id=f"wd{r['id']}-{int(r['created'].timestamp())}")
 
 
 async def send_stars(r, sent: list):
@@ -1876,12 +1893,44 @@ async def credit_nft(msg: dict, info: dict):
         # повторная доставка того же сообщения не зачислится дважды
         new = await conn.fetchval(
             "INSERT INTO settings(key, value) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING 1",
-            f"nftdep:{uid}:{msg['message_id']}", f"{gift} | {model}")
+            f"nftdep:{info.get('owned_gift_id') or str(uid) + ':' + str(msg['message_id'])}", f"{gift} | {model}")
         if not new:
             return
         await conn.execute("INSERT INTO inv(uid,gift,model) VALUES($1,$2,$3)", uid, gift, model)
     await notify(uid, f"✅ {title} добавлен в инвентарь")
     await notify(ADMIN_ID, f"💎 Депозит NFT {title} от {uid}: добавлен в инвентарь")
+
+
+async def poll_nft_deposits():
+    """Раз в 30 секунд ищет на подключённом аккаунте новые NFT и зачисляет их отправителям."""
+    # всё, что лежало на аккаунте до первого запуска, депозитом не считается
+    await pool.execute("INSERT INTO settings(key, value) VALUES('nftpoll_since',$1) ON CONFLICT DO NOTHING",
+                       str(int(time.time())))
+    since = int(await pool.fetchval("SELECT value FROM settings WHERE key='nftpoll_since'"))
+    while True:
+        try:
+            conn_id = await pool.fetchval("SELECT value FROM settings WHERE key='biz_conn'")
+            offset = ""
+            while conn_id:
+                page = await raw_api("getBusinessAccountGifts", business_connection_id=conn_id,
+                                     offset=offset, limit=100, exclude_from_blockchain=True)
+                for g in page["gifts"]:
+                    sender, owned = g.get("sender_user"), g.get("owned_gift_id")
+                    if g.get("type") != "unique" or not sender or not owned or g.get("send_date", 0) < since:
+                        continue
+                    if await pool.fetchval("SELECT 1 FROM settings WHERE key=$1", f"nftdep:{owned}"):
+                        continue
+                    try:
+                        await credit_nft({"from": sender, "message_id": owned},
+                                         {"gift": g["gift"], "owned_gift_id": owned})
+                    except Exception:
+                        logging.exception("депозит NFT %s", owned)
+                offset = page.get("next_offset")
+                if not offset:
+                    break
+        except Exception as e:
+            logging.warning("проверка NFT на аккаунте: %s", e)
+        await asyncio.sleep(30)
 
 
 async def nft_dep_url() -> str:
@@ -1952,6 +2001,16 @@ async def auto_deliver(table, r, send, card, kb, uid):
             logging.exception("автовыдача %s #%s", table, r["id"])
             status, why = "check", "неясный исход: " + type(e).__name__
         await pool.execute(f"UPDATE {table} SET status=$1 WHERE id=$2", status, r["id"])
+    # Flashgram передаёт NFT только тому, кто общался с аккаунтом за последние 24 часа
+    if table == "item_wd" and status == "pending" and "BUSINESS_PEER_USAGE_MISSING" in why:
+        async with pool.acquire() as conn, conn.transaction():      # ничего не ушло: возвращаем предмет
+            if await conn.fetchval("DELETE FROM item_wd WHERE id=$1 AND status='pending' RETURNING id", r["id"]):
+                await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)",
+                                   r["uid"], r["gift"], r["model"], r["price"])
+        url = await nft_dep_url()
+        who = "@" + url.rsplit("/", 1)[1] if url else "аккаунту выдачи NFT"
+        return await notify(uid, f"✋ Чтобы получить NFT, сначала напишите любое сообщение {who}, "
+                                 "потом снова нажмите «Вывести». Предмет вернулся в инвентарь.")
     if status == "paid":
         await notify(uid, f"✅ Заявка #{r['id']} выполнена автоматически")
         return await notify(ADMIN_ID, card + "\n\n✅ Выдано автоматически")
@@ -1984,9 +2043,9 @@ async def create_withdrawal(uid, cents, details):
             uid, cents, details)
         await conn.execute(
             "INSERT INTO tx(user_id, kind, amount) VALUES($1,'withdraw',$2)", uid, -cents)
-    # звёзды пока выдаются вручную; AUTO_STARS=1 вернёт выдачу подарками
+    # AUTO_STARS=1 включает автовывод звёзд, иначе заявки выдаются вручную
     if os.environ.get("AUTO_STARS") == "1":
-        auto_start(auto_deliver("withdrawals", r, send_stars, wd_card(r), wd_kb(r["id"]), uid))
+        auto_start(auto_deliver("withdrawals", r, send_balance, wd_card(r), wd_kb(r["id"]), uid))
     else:
         await notify(ADMIN_ID, wd_card(r), reply_markup=wd_kb(r["id"]))
     return r
@@ -4790,6 +4849,17 @@ async def arena_loop():
         await asyncio.sleep(1)
 
 
+async def arena_top(order):
+    """Победитель и банк одного сыгранного раунда: крупнейшего (pot) или последнего (r.id)."""
+    r = await pool.fetchrow(
+        "SELECT r.id, r.res, sum(b.bet)::bigint AS pot FROM arena_round r JOIN arena_bet b ON b.round=r.id "
+        f"WHERE r.res IS NOT NULL GROUP BY r.id ORDER BY {order} DESC LIMIT 1")
+    if not r:
+        return None
+    winner = (await arena_bets(r["id"]))[json.loads(r["res"])["win"]]
+    return {"name": winner["name"], "pot": fmt(r["pot"])}
+
+
 def arena_players(bets, uid):
     return [{"name": b["name"], "cents": b["bet"], "bet": fmt(b["bet"]), "you": b["uid"] == uid,
              "gift": GIFTS.get(b["gift"], {}).get("emoji", "🎁") if b["gift"] else None} for b in bets]
@@ -4838,6 +4908,7 @@ async def do_arena(uid, u, act, body, client, out):
             bets = await arena_bets(r["id"])
             out["round"] = {"id": r["id"], "hash": sha(r["seed"]), "players": arena_players(bets, uid),
                             "left": max(0, math.ceil(r["ends"] - time.time())) if r["ends"] else None}
+        out["top"] = {"best": await arena_top("pot"), "last": await arena_top("r.id")}
         out["gifts"] = [gift_card(g["model"], g["price"], g["id"]) for g in await pool.fetch(
             "SELECT * FROM inv WHERE uid=$1 AND gift='__gift' AND price>0 ORDER BY price DESC, id LIMIT 50", uid)]
         seen = body.get("seen")
@@ -4958,6 +5029,9 @@ async def do_rocket(uid, u, act, body, client, out):
             "phase": "end" if r["ended"] else "fly" if t >= 0 else "bet",
             "players": [{"name": b["name"], "bet": fmt(b["bet"]), "x": b["x"],
                          "win": fmt(b["win"]) if b["win"] else None, "you": b["uid"] == uid} for b in bets]}
+        past = await pool.fetch("SELECT * FROM rocket_round WHERE ended IS NOT NULL ORDER BY id DESC LIMIT 6")
+        data["history"] = [min(rocket_point(p["seed"], "|".join(
+            b["word"] for b in await rocket_bets(p["id"])), p["rtp"]), MAX_MULT) for p in past]
         if r["ended"]:      # секрет и точку взрыва отдаём только после конца раунда
             words = "|".join(b["word"] for b in bets)
             data["crash"] = rocket_point(r["seed"], words, r["rtp"])
@@ -5196,6 +5270,29 @@ def slot_pay(v: int):
     if a == b == c:
         return slot_x(SLOT_PAY[a])
     return slot_x(SLOT_TWO_SEVENS) if reels.count(3) == 2 else 0
+
+
+ONLINE = {}   # uid -> (игра, когда был последний сигнал)
+
+
+async def webapp_online(request: web.Request):
+    """Кто сейчас в какой игре: настоящие открытые экраны за последние 40 секунд."""
+    try:
+        body = await request.json()
+        uid = webapp_user(body["initData"])
+        game = str(body.get("game", ""))[:12]
+    except Exception:
+        return web.json_response({})
+    now = time.time()
+    if uid is not None:
+        ONLINE[uid] = (game, now)
+    counts = {}
+    for key, (g, t) in list(ONLINE.items()):
+        if now - t > 40:
+            del ONLINE[key]
+        elif g:
+            counts[g] = counts.get(g, 0) + 1
+    return web.json_response(counts)
 
 
 async def webapp_play(request: web.Request):
@@ -5442,6 +5539,8 @@ async def on_startup(app: web.Application):
         await pool.execute(f"UPDATE {table} SET status='check' WHERE status='sending'")
     http = aiohttp.ClientSession()
     auto_start(floors_warmer())
+    if STARS_ON:
+        auto_start(poll_nft_deposits())
     app["arena_task"] = asyncio.create_task(arena_loop())
     app["rocket_task"] = asyncio.create_task(rocket_loop())
     app["gifts_task"] = asyncio.create_task(fetch_gifts())
@@ -5486,6 +5585,7 @@ def main():
     app.router.add_get("/app", lambda r: web.FileResponse(
         Path(__file__).with_name("webapp.html"), headers={"Cache-Control": "no-store"}))
     app.router.add_post("/api/play", webapp_play)
+    app.router.add_post("/api/online", webapp_online)
     app.router.add_post("/api/sub", sub_stub)          # отвечает sub_wall
     app.router.add_post("/api/feed", webapp_feed)
     app.router.add_get("/api/nft", webapp_nft)
