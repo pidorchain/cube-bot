@@ -12,6 +12,15 @@ SESSION = os.environ.get("USERBOT_SESSION", "").strip()
 client = None
 
 
+async def _load_peers(c):
+    """Запоминает собеседников. Не get_dialogs(): он падает на папке архива этого сервера."""
+    try:
+        await c(functions.messages.GetDialogsRequest(
+            offset_date=None, offset_id=0, offset_peer=types.InputPeerEmpty(), limit=100, hash=0))
+    except Exception:
+        logging.exception("юзербот: список диалогов не загружен")
+
+
 async def _saved():
     offset = ""
     while True:
@@ -45,7 +54,7 @@ async def run(pool, credit_nft):
                 if not await c.is_user_authorized():
                     logging.error("юзербот: сессия не авторизована")
                     return
-                await c.get_dialogs()          # чтобы знать получателей по ID
+                await _load_peers(c)           # чтобы знать получателей по ID
                 client = c
                 logging.info("юзербот подключён")
             async for g in _saved():
@@ -81,7 +90,7 @@ async def transfer(uid, gift, model, key, manual):
         try:
             to = await client.get_input_entity(types.PeerUser(uid))
         except ValueError:
-            await client.get_dialogs()
+            await _load_peers(client)
             try:
                 to = await client.get_input_entity(types.PeerUser(uid))
             except ValueError:
