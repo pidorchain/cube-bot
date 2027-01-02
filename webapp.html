@@ -168,8 +168,8 @@ body.s-upgrade #go.off{opacity:.5}
 <div id="throws"></div><div class="card" id="upbox" hidden><div id="slots2"><button class="slot" id="us0"></button><span aria-hidden="true">›</span><button class="slot" id="us1"></button></div><div id="uplist"></div><select hidden id="upitem" aria-label="Что ставим"></select><select hidden id="uptarget" aria-label="Что хотим получить"></select></div><div id="agifts" aria-label="Чем ставим" hidden></div><div class="card"><div id="picks"></div></div>
 <div class="card" id="stakecard"><div id="upstake"><div class="title"><span>Ставка звёздами</span><b id="upval">0 / 0 ⭐</b></div><input type="range" id="uprange" min="0" max="1" step="1" value="0" aria-label="Ставка звёздами"><div id="upchips"><button data-v="25">25 ⭐</button><button data-v="50">50 ⭐</button><button data-v="75">75 ⭐</button><button data-v="100">100 ⭐</button><button data-v="">Макс</button></div></div><div class="title"><span>Ставка</span><b id="stake">…</b></div><p></p><div id="chips"></div><div id="own"><input id="ownbet" inputmode="decimal" enterkeyhint="done" maxlength="8" placeholder="Своя ставка, ⭐" aria-label="Своя ставка в звёздах"><button id="ownok">ОК</button></div></div>
 <button class="main" id="go">Играть</button>
-<details class="card" id="fair"><summary>Проверка честности</summary>
-<p>Хеш следующего раунда: <b id="fhash">…</b></p>
+<details class="card" id="fair"><summary><span>🛡 Честная игра</span><b aria-label="Закрыть">✕</b></summary>
+<div id="fbox"><small>Хэш этого раунда</small><div id="fgrid" aria-hidden="true"></div><b id="fhash">…</b></div>
 <label>Ваше слово (меняет результат)<input id="fclient" maxlength="32"></label>
 <div id="fres">Сыграйте раунд, и здесь появится проверка.</div></details>
 </main>
@@ -194,7 +194,7 @@ body.s-upgrade #go.off{opacity:.5}
 <details class="pcard pfair"><summary class="prow">Честная игра<i>›</i></summary><p>Результат считается из секрета сервера и вашего случайного слова. После раунда нажмите на зелёный щит в игре, чтобы пересчитать его на своём устройстве.</p></details>
 <p id="pmsg" aria-live="polite"></p></main>
 <main id="hist" hidden><h2>История</h2><div class="card" id="list">Пока пусто</div></main>
-<main id="nft" hidden><h2>Инвентарь</h2><p id="nftmsg"></p><div id="nfts"></div></main>
+<main id="nft" hidden><h2>Инвентарь</h2><button id="invadd" hidden><span><b>Добавить NFT</b><small class="invto"></small></span><img src="assets/gift-01.webp" alt=""></button><p id="nftmsg"></p><div id="nftempty" hidden><img src="assets/empty-duck.webp" alt=""><h3>Здесь пока пусто</h3><p id="invhint">Выигранные и присланные подарки появятся тут.</p></div><div id="nfts"></div></main>
 <nav><button onclick="tab(6);checks({act:'list'})"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14l-3-2-3 2-2-2-3 2-2-2-3 2zM8 9h8M8 13h5"/></svg><br>Чеки</button><button onclick="tab(2)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2v-9a2 2 0 012-2zM9 8V6a3 3 0 016 0v2M4 13h16M10 13v2h4v-2"/></svg><br>Инвентарь</button><button class="on mid" onclick="tab(0)"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10a5 5 0 015 5v2a3 3 0 01-5.4 1.8L15 14H9l-1.600 1.800A3 3 0 012 14v-2a5 5 0 015-5zM7 9.500v3M5.500 11h3M16 10h.01M18 12h.01"/></svg><br>Игры</button><button onclick="tab(5);loadTop()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 01-8 0zM8 6H5a3 3 0 003 4M16 6h3a3 3 0 01-3 4M12 13v5M8 20h8"/></svg><br>Лидеры</button><button onclick="openProfile()"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/></svg><br>Профиль</button></nav>
 <div id="wd" hidden><div><h2>Вывод</h2>
 <input id="sum_in" inputmode="decimal" placeholder="Сумма в звёздах">
@@ -428,7 +428,7 @@ async function loadNft(act,more){
     if(r.error) $('nftmsg').textContent=r.error;
     else{
       $('bal').textContent=r.balance;
-      $('nftmsg').textContent=r.note||(r.items.length?'':'Пока пусто');
+      $('nftmsg').textContent=r.note||''; $('nftempty').hidden=!!r.items.length;
       $('nfts').replaceChildren(...r.items.map(n=>{
         const c=n.gift?itemCard(n,'Продать',()=>loadNft('gift_sell',{item:n.id})):itemCard(n);
         if(n.sell){ // NFT продаётся в два нажатия, чтобы не продать случайно
@@ -544,9 +544,11 @@ async function act(a,more){
 let rkGen=0, rkSeq=0, rkApplied=0, rkData=null, rkLaunch=0, rkSending=false, rkRecorded=0;
 const rkOn=gen=>gen==rkGen&&game=='rocket';
 function rkArt(){ const im=new Image(); im.src='assets/rocket-ship-BTm9AHuk.webp'; im.alt=''; $('rk').replaceChildren(im) }
+let rkQueued=false;   // ставка, отложенная до следующего раунда
 function rocketStart(){
+  rkQueued=false;
   const gen=++rkGen; rkData=null; rkSending=false;
-  $('stage').innerHTML='<div class="sky"><i class="st"></i><i class="me"></i><i class="me m2"></i><i class="cl a"></i><i class="cl b"></i><i class="cl c"></i><div id="rx"></div><div id="rk">🚀</div></div>'; rkArt();
+  $('stage').innerHTML='<div class="sky"><i class="st"></i><i class="me"></i><i class="me m2"></i><i class="cl a"></i><i class="cl b"></i><i class="cl c"></i><div id="rh"></div><div id="rx"></div><div id="rs"></div><div id="rk">🚀</div></div>'; rkArt();
   const poll=async()=>{ if(!rkOn(gen)) return; if(!$('games').hidden) await rocketSync('rstate',gen); setTimeout(poll,700) };
   const draw=()=>{ if(!rkOn(gen)) return; rocketDraw(); requestAnimationFrame(draw) };
   poll(); draw();
@@ -585,28 +587,51 @@ function rocketNow(){
   const d=rkData, t=(performance.now()-rkLaunch)/1000;
   return {d, t, me:d.players.find(p=>p.you), phase:d.phase=='bet'&&t>=0?'fly':d.phase};
 }
+// мимо ракеты пролетают планеты с отметками множителя
+let flyMark=null;
+function flyBy(x,on){
+  const marks=[2,3,4,5,7,10,15,20], n=on?marks.filter(v=>v<=x).length:null;
+  if(n===null){flyMark=null; document.querySelectorAll('.fly').forEach(e=>e.remove()); return}
+  if(flyMark===null){flyMark=n; return}      // зашли в середине полёта: прошлые отметки пропускаем
+  if(n<=flyMark) return;
+  flyMark=n; if(still) return;
+  const e=document.createElement('div'), tag=document.createElement('b');
+  e.className='fly p'+n%4; tag.textContent='x'+marks[n-1]; e.append(tag);
+  e.onanimationend=()=>e.remove(); $('stage').firstChild.append(e);
+}
 function rocketDraw(){
   const btn=$('go');
   if(!rkData){btn.disabled=true; btn.textContent='Подключаемся…'; return}
   const {d,t,me,phase}=rocketNow();
   let text, off=true, title, h=0;
   if(phase=='bet'){
-    title='Старт через '+Math.ceil(-t)+' с';
-    text=me?'Ставка принята: '+me.bet+' ⭐':'Поставить '+total+' ⭐'; off=!!me;
+    title=''+Math.max(0,Math.ceil(-t));
+    text=me?'Ставка принята: '+me.bet+' ⭐':'Сделать ставку · '+total+' ⭐'; off=!!me;
   }else if(phase=='fly'){
     const x=Math.min(d.max,Math.floor(Math.exp(d.k*t)*100)/100).toFixed(2);
     title='×'+x;
     if(me&&!me.x){text='Забрать ×'+x; off=false} else text=me?'Забрали ×'+me.x.toFixed(2):'Ставки закрыты';
   }else{
-    title=d.crash>d.max?'Потолок ×'+d.max:'Взрыв ×'+d.crash.toFixed(2); text='Следующий раунд скоро';
+    title=d.crash>d.max?'×'+d.max:'×'+d.crash.toFixed(2); text='Следующий раунд скоро';
   }
-  $('rx').textContent=title; $('rx').style.fontSize=phase=='bet'?'28px':''; $('stage').firstChild.dataset.p=phase; document.body.classList.toggle('noanim',still);
+  $('rx').textContent=title;
+  const m=phase=='bet'?0:parseFloat(title.slice(1));
+  $('rx').style.color=phase=='end'?'#ff6b5e':m>=15?'#ff9ed6':m>=3?'#ffd766':'#fff';
+  $('rs').textContent=phase=='bet'?'до старта':phase=='end'?(d.crash>d.max?'долетела до потолка':'ракета взорвалась'):'';
+  const h6=(d.history||[]).join();
+  if($('rh').dataset.v!==h6){$('rh').dataset.v=h6; $('rh').replaceChildren(...(d.history||[]).map(x=>{
+    const c=document.createElement('span'); c.textContent='×'+x.toFixed(2); c.style.color=x<1.5?'#ff7b88':'#ffd766'; return c}))} $('stage').firstChild.dataset.p=phase; document.body.classList.toggle('noanim',still);
+  if(phase!='bet'&&!(phase=='fly'&&me&&!me.x)){
+    text=rkQueued?'Ставка '+total+' ⭐ в очереди · отменить':'Ставка на следующий раунд'; off=false;
+  }
+  flyBy(m,phase=='fly');
   btn.textContent=text; btn.disabled=off||rkSending||busy;
+  if(rkQueued&&phase=='bet'&&!rkSending&&!busy){ rkQueued=false; if(!me) rocketPress() }
 }
 async function rocketPress(){
   if(!rkData||rkSending) return;
   const {me,phase}=rocketNow(), a=phase=='bet'&&!me?'rstart':phase=='fly'&&me&&!me.x?'rcash':null;
-  if(!a) return;
+  if(!a){ if(phase!='bet'){rkQueued=!rkQueued; rocketDraw()} return }
   const gen=rkGen; rkSending=true; $('msg').textContent='';
   await rocketSync(a,gen);
   if(gen==rkGen) rkSending=false;
@@ -660,6 +685,15 @@ function paintGifts(){
     b.onclick=()=>{agift=g?g.id:null; paintGifts(); $('go').textContent=arenaGo()}; return b;
   }));
 }
+function arenaTop(top){
+  if(!top) return;
+  let box=$('atop');
+  if(!box){box=document.createElement('div'); box.id='atop'; $('stage').before(box)}
+  box.replaceChildren(...[['Лучшая игра',top.best],['Последняя игра',top.last]].map(([t,g])=>{
+    const c=document.createElement('div'), h=document.createElement('small'), n=document.createElement('span'), w=document.createElement('b');
+    h.textContent=t; n.textContent=g?g.name:'Пока нет'; w.textContent=g?'+'+g.pot+' ⭐':'';
+    c.append(h,n,w); return c}));
+}
 async function arena(a){
   clearTimeout(aTimer);
   if(busy){ if(a=='a_state') aTimer=setTimeout(()=>arena(a),500); return }
@@ -669,6 +703,7 @@ async function arena(a){
     const r=await send(a,{seen,item:agift});
     if(r.error) $('msg').textContent=r.error;
     else{
+      if(!r.result) arenaTop(r.top);   // не раскрывать победителя до прокрутки
       const res=r.result, me=res?.players.findIndex(p=>p.you);
       if(res){ seen=0; await roll(res); const w=res.players[res.win];
         if(me>=0) record(me==res.win,res.prize,res.players[me].bet,res.fair); else verify(res.fair);
@@ -895,6 +930,10 @@ fetch('api/nftdep').then(r=>r.json()).then(j=>{
   if(!j.url) return;
   $('depnft').hidden=$('depnfthint').hidden=false;
   $('depnft').onclick=()=>window.Telegram.WebApp.openTelegramLink(j.url);
+  const name='@'+j.url.split('/').pop();
+  $('invadd').hidden=false; $('invadd').onclick=$('depnft').onclick;
+  document.querySelector('.invto').textContent='Отправьте подарок '+name;
+  $('invhint').textContent='Отправьте NFT-подарок '+name+', после проверки он появится тут.';
 }).catch(()=>{});
 async function topup(stars,chat){
   const r=await fetch('api/topup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData,stars,chat})});
@@ -1293,7 +1332,36 @@ $('pchecks').onclick=()=>{tab(6); checks({act:'list'})};
 $('pshare').onclick=()=>{ if(link) window.Telegram.WebApp.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(link)+'&text='+encodeURIComponent('Играй в кубики со мной!')) };
 }
 </script>
-<style>body{isolation:isolate}body::before{display:none!important}</style>
+<style>body{isolation:isolate}body::before{display:none!important}#invadd{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin:0 0 14px;padding:18px 16px 18px 20px;border:0;border-radius:26px;background:linear-gradient(135deg,#3b73ea,#1e2f9c);color:#fff;text-align:left;font:inherit}
+#invadd[hidden],#nftempty[hidden]{display:none}
+#invadd b{display:block;font-size:24px;line-height:1.15}#invadd small{display:block;margin-top:6px;color:#c9d6ff;font-size:14px;overflow-wrap:anywhere}
+#invadd img{width:104px;height:104px;object-fit:contain;flex:none}
+#nftempty{text-align:center;padding:12px 8px}#nftempty img{width:min(230px,62%)}#nftempty h3{margin:10px 0 6px;font-size:22px}#nftempty p{margin:0;color:#8c9abb}
+#rh{position:absolute;top:10px;left:10px;right:10px;display:flex;gap:6px;overflow:hidden;z-index:5}
+#rh span{flex:none;padding:4px 9px;border-radius:99px;background:#0b1030b3;font-size:12px;font-weight:700}
+#rs{position:absolute;top:108px;left:0;right:0;text-align:center;color:#fff;font-weight:700;font-size:14px;z-index:5;pointer-events:none}
+body.s-rocket:has(#games:not([hidden])) .sky #rx{top:44px}
+#atop{display:none}
+body.s-arena #atop{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px}
+#atop>div{display:grid;grid-template-columns:1fr auto;gap:4px 6px;padding:8px 12px;border-radius:16px;background:#161e31;border:1px solid #ffffff12;font-size:13px;min-width:0;text-align:left}
+#atop small{grid-column:1/-1;color:#8c9abb}#atop span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#atop b{color:#ffd766}
+#fair[open]{position:fixed;left:0;right:0;bottom:0;z-index:1000;max-width:430px;max-height:75vh;overflow-y:auto;margin:0 auto!important;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));border-radius:28px 28px 0 0!important;background:#131a2d!important;box-shadow:0 0 0 100vmax #0009;animation:fup .25s ease-out}
+@keyframes fup{from{transform:translateY(100%)}}
+#fair>summary{display:flex;justify-content:space-between;align-items:center;list-style:none;font-size:16px;font-weight:700;color:#fff;cursor:pointer}
+#fair>summary::-webkit-details-marker{display:none}
+#fair>summary b{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#ffffff14}
+#fbox{margin:12px 0;padding:14px;border-radius:20px;background:#1a2238}
+#fgrid{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;margin:10px 0}
+#fgrid i{font:600 12px ui-monospace,monospace;font-style:normal;text-align:center;padding:5px 0;border-radius:5px;background:#ffffff0d;color:#dbe4ff}
+#fhash{display:none}
+@media (prefers-reduced-motion:reduce){#fair[open]{animation:none}}
+.fly{position:absolute;top:0;right:14px;width:58px;height:58px;border-radius:50%;z-index:2;pointer-events:none;animation:fly 3.2s linear forwards;box-shadow:inset -12px -10px 0 #0003}
+.fly.p0{background:linear-gradient(160deg,#f2a7d8,#8a4fc4)}.fly.p1{background:linear-gradient(160deg,#9fd8ff,#3a63c8)}
+.fly.p2{background:linear-gradient(160deg,#ffd58a,#d5663f);left:14px;right:auto}.fly.p3{background:linear-gradient(160deg,#d9dcea,#7c81a8)}
+.fly.p0::after{content:"";position:absolute;left:-16px;right:-16px;top:23px;height:10px;border:3px solid #ffd3ee;border-radius:50%;rotate:-18deg}
+.fly b{position:absolute;left:50%;bottom:-12px;translate:-50% 0;z-index:1;padding:2px 9px;border-radius:99px;background:#fff;color:#1b2350;font-size:12px}
+@keyframes fly{from{transform:translateY(-80px)}to{transform:translateY(460px)}}
+</style>
 <canvas id="snow" aria-hidden="true" style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none"></canvas>
 <script>
 (()=>{ // падающий снег на фоне всех экранов
@@ -1311,4 +1379,7 @@ $('pshare').onclick=()=>{ if(link) window.Telegram.WebApp.openTelegramLink('http
   };
   addEventListener('resize',size); size(); requestAnimationFrame(draw);
 })();
+// хэш по клеткам: повторяет #fhash, где бы его ни обновили
+const fgrid=()=>$('fgrid').replaceChildren(...[...$('fhash').textContent.trim()].map(ch=>{const c=document.createElement('i'); c.textContent=ch; return c}));
+new MutationObserver(fgrid).observe($('fhash'),{childList:true,characterData:true,subtree:true}); fgrid();
 </script>
