@@ -1399,4 +1399,14 @@ async function online(){
   }catch(e){}
 }
 online(); setInterval(online,15000);
+// своя аватарка: в углу, в профиле и в нижнем меню
+fetch('api/avatar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData})})
+ .then(r=>r.ok?r.blob():null).then(b=>{
+  if(!b) return;
+  const src=URL.createObjectURL(b);
+  for(const id of ['ava','pava']){const e=$(id); e.textContent=''; e.style.backgroundImage='url("'+src+'")'; e.style.backgroundSize='cover'}
+  let im=document.querySelector('nav button:last-child img.navava');
+  if(!im){const svg=document.querySelector('nav button:last-child svg'); if(!svg) return; im=new Image(); im.className='navava'; im.alt=''; svg.replaceWith(im)}
+  im.src=src;
+ }).catch(()=>{});
 </script>

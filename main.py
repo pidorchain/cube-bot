@@ -5295,6 +5295,38 @@ async def webapp_online(request: web.Request):
     return web.json_response(counts)
 
 
+AVATARS = {}   # uid -> (картинка или None, когда скачана)
+
+
+async def webapp_avatar(request: web.Request):
+    """Фото профиля через бота: сервер не всегда кладёт photo_url в initData."""
+    try:
+        uid = webapp_user((await request.json())["initData"])
+    except Exception:
+        uid = None
+    if uid is None:
+        return web.Response(status=404)
+    data, at = AVATARS.get(uid, (None, 0))
+    if time.time() - at > 600:
+        try:
+            photos = await raw_api("getUserProfilePhotos", user_id=uid, limit=1)
+            if photos.get("photos"):
+                size = min(photos["photos"][0], key=lambda p: abs(p.get("width", 0) - 160))
+                f = await raw_api("getFile", file_id=size["file_id"])
+                url = bot.session.api.file_url(TOKEN, f["file_path"])
+                async with http.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
+                    r.raise_for_status()
+                    data = await r.read()
+            else:
+                data = None
+        except Exception as e:
+            logging.warning("аватарка %s: %s", uid, e)
+        AVATARS[uid] = (data, time.time())
+    if not data:
+        return web.Response(status=404)
+    return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+
 async def webapp_play(request: web.Request):
     """Те же игры, исходы, броски и выплаты, что и в боте."""
     try:
@@ -5585,6 +5617,7 @@ def main():
     app.router.add_get("/app", lambda r: web.FileResponse(
         Path(__file__).with_name("webapp.html"), headers={"Cache-Control": "no-store"}))
     app.router.add_post("/api/play", webapp_play)
+    app.router.add_post("/api/avatar", webapp_avatar)
     app.router.add_post("/api/online", webapp_online)
     app.router.add_post("/api/sub", sub_stub)          # отвечает sub_wall
     app.router.add_post("/api/feed", webapp_feed)
