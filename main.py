@@ -617,16 +617,35 @@ def odds(game, n, idx):
     return total, hits
 
 
+UP_TEST = False     # тестовый режим: апгрейды админа всегда заходят
+UP_BOOST = 100      # буст апгрейда для всех, в процентах (150 = шанс x1.5)
+GAME_RTP = {}       # свой RTP игры в процентах; нет записи = действует общий
+
+
+def rtp_pct(key):
+    return GAME_RTP.get(key) or RTP_PCT
+
+
+def rtp_frac(key):
+    return rtp_pct(key) / 100 if rtp_pct(key) else RTP_DEFAULT
+
+
 def mult(game, n, idx):
     """Множитель = RTP / вероятность исхода, обрезанный до сотых."""
     total, hits = odds(game, n, idx)
-    return min(total * (RTP_PCT or 100) // hits / 100, MAX_MULT)
+    return min(total * (rtp_pct(game) or 100) // hits / 100, MAX_MULT)
 
 
 async def load_rtp():
-    global RTP, RTP_PCT
+    global RTP, RTP_PCT, UP_TEST, UP_BOOST
+    UP_BOOST = int(await pool.fetchval("SELECT value FROM settings WHERE key='up_boost'") or 100)
+    UP_TEST = await pool.fetchval("SELECT value FROM settings WHERE key='up_test'") == "1"
     RTP_PCT = int(await pool.fetchval("SELECT value FROM settings WHERE key='rtp'") or 0)
     RTP = RTP_PCT / 100 if RTP_PCT else RTP_DEFAULT
+    GAME_RTP.clear()
+    for r in await pool.fetch("SELECT key, value FROM settings WHERE key LIKE 'rtp!_%' ESCAPE '!'"):
+        if int(r["value"]):
+            GAME_RTP[r["key"][4:]] = int(r["value"])
 
 
 def stake_label(bet: int, n: int) -> str:
@@ -2474,7 +2493,7 @@ def admin_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [ib("➕ Выдать валюту", "adm:give"), ib("➖ Списать валюту", "adm:take")],
         [ib("🔎 Игрок по ID", "adm:info")],
-        [ib(f"🎯 RTP: {RTP_PCT}%" if RTP_PCT else "🎯 RTP: стандартный", "adm:rtp")],
+        [ib(f"🎯 RTP: {RTP_PCT}%" if RTP_PCT else "🎯 RTP: стандартный", "rtpm:list")],
         [ib("📢 Каналы подписки", "subch:list")],
         [ib("➕ Добавить NFT", "na:open"), ib("💎 Цены NFT", "nftp:list")],
         [ib("📋 Вывод NFT", "nl:open:0")],
@@ -2547,6 +2566,62 @@ async def cmd_admin(m: Message):
         return
     ADMIN_STATE.pop(m.from_user.id, None)
     await m.answer("🛠 Админка", reply_markup=admin_kb())
+
+
+def rtp_games():
+    return {**{k: g["emoji"] for k, g in GAMES.items() if k != "slots"},
+            "slots": "🎰 Слоты", "mines": "💣 Мины", "rocket": "🚀 Ракета", "upgrade": "⬆️ Апгрейд"}
+
+
+def rtp_menu():
+    def val(v):
+        return f"{v}%" if v else "станд."
+    rows = [[ib(f"🌐 Общий: {val(RTP_PCT)}", "rtpm:g:all")]]
+    btns = [ib(f"{name}: {val(GAME_RTP.get(k))}" + ("" if k in GAME_RTP else " (общ.)"), f"rtpm:g:{k}")
+            for k, name in rtp_games().items()]
+    rows += [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows.append([ib(("✅ " if UP_BOOST == v else "") + ("Без буста" if v == 100 else f"🔥 Апгрейд x{v / 100:g}"),
+                    f"rtpm:b:{v}") for v in (100, 120, 150)])
+    rows.append([ib(f"🧪 Тест апгрейда (только админ): {'вкл' if UP_TEST else 'выкл'}", "rtpm:t")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+RTP_TEXT = ("🎯 RTP по играм: сколько в среднем возвращается игрокам. Меньше RTP = больше преимущество.\n"
+            "Кубики и слоты: меняется выплата. Мины и ракета: множитель. Апгрейд: шанс.\n"
+            "«общ.» = действует общий RTP.")
+
+
+@dp.callback_query(F.data.startswith("rtpm:"))
+async def rtp_panel(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer()
+    parts = c.data.split(":")
+    ADMIN_STATE.pop(c.from_user.id, None)
+    if parts[1] == "g":
+        key = parts[2]
+        ADMIN_STATE[c.from_user.id] = f"rtp:{key}"
+        kb = [[ib(f"{v}%", f"rtpm:s:{key}:{v}") for v in (80, 90, 95, 100)],
+              [ib("↩️ Сбросить", f"rtpm:s:{key}:0"), ib("⬅️ Назад", "rtpm:list")]]
+        await c.message.answer(f"{rtp_games().get(key, '🌐 Общий')}: нажмите значение или отправьте число от 50 до 100",
+                               reply_markup=InlineKeyboardMarkup(inline_keyboard=kb), parse_mode=None)
+        return await c.answer()
+    if parts[1] == "b" and parts[2] in ("100", "120", "150"):
+        await set_setting(pool, "up_boost", parts[2])
+        await load_rtp()
+    if parts[1] == "t":
+        await set_setting(pool, "up_test", "0" if UP_TEST else "1")
+        await load_rtp()
+    if parts[1] == "s":
+        await save_rtp(parts[2], int(parts[3]))
+    await c.message.answer(RTP_TEXT, reply_markup=rtp_menu(), parse_mode=None)
+    await c.answer("Сохранено" if parts[1] == "s" else None)
+
+
+async def save_rtp(key, value):
+    if key != "all" and key not in rtp_games():
+        return
+    await set_setting(pool, "rtp" if key == "all" else f"rtp_{key}", str(value))
+    await load_rtp()
 
 
 @dp.callback_query(F.data.startswith("adm:"))
@@ -3135,14 +3210,13 @@ async def admin_input(m: Message):
     if mode == "nftm" and NFT_PICK.get(uid, {}).get("gift"):
         models = [x.strip() for x in m.text.split(",") if x.strip()]
         return await add_picked(m, uid, NFT_PICK[uid]["gift"], models)
-    if mode == "rtp":
+    if mode.startswith("rtp:"):
         t = m.text.strip().rstrip("%")
         if not re.fullmatch(r"\d{1,3}", t) or not (int(t) == 0 or 50 <= int(t) <= 100):
             return await m.answer("Отправьте число от 50 до 100, или 0", parse_mode=None)
-        await set_setting(pool, "rtp", str(int(t)))
-        await load_rtp()
+        await save_rtp(mode[4:], int(t))
         ADMIN_STATE.pop(uid, None)
-        return await m.answer("✅ RTP сохранён", reply_markup=admin_kb())
+        return await m.answer("✅ RTP сохранён", reply_markup=rtp_menu())
     if mode == "info":
         mt = ADMIN_ID_RE.match(m.text)
         if not mt:
@@ -4781,13 +4855,13 @@ async def do_upgrade(uid, u, body, client, out):
         if gid not in GIFTS:
             return "Подарок недоступен"
         won = ("__gift", gid, GIFTS[gid]["cents"])
-        price, k, name = won[2], RTP, gift_card(gid, won[2])["name"]
+        price, k, name = won[2], rtp_frac("upgrade"), gift_card(gid, won[2])["name"]
     else:                                      # NFT-модель
         t = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(target))
         if not t:
             return "Предмет не найден"
         won = (t["gift"], t["model"], None)
-        price, k, name = (await nft_card(t))["cents"], (RTP if RTP_PCT else 1), f"{t['gift']} {t['model']}"
+        price, k, name = (await nft_card(t))["cents"], (rtp_frac("upgrade") if rtp_pct("upgrade") else 1), f"{t['gift']} {t['model']}"
     item = body.get("item")
     own = await pool.fetchrow("SELECT * FROM inv WHERE id=$1 AND uid=$2", int(item), uid) if item else None
     if item and not own:
@@ -4797,7 +4871,10 @@ async def do_upgrade(uid, u, body, client, out):
         return "Нет цены на MarketApp"
     if value / price > 0.8:
         return "Шанс выше 80%: выберите цель дороже"
-    chance = value / price * k
+    chance = min(value / price * k * UP_BOOST / 100, 0.95)
+    test = UP_TEST and is_admin(uid)      # только админ; в ленту ставок такие апгрейды не идут
+    if test:
+        chance = 1.0
     if own:
         if not await pool.fetchval("DELETE FROM inv WHERE id=$1 AND uid=$2 RETURNING id", own["id"], uid):
             return "Предмет не найден"
@@ -4811,7 +4888,8 @@ async def do_upgrade(uid, u, body, client, out):
             await pool.execute("INSERT INTO cb_item(user_id, amount) VALUES($1,$2)", uid, price)
     source = (await nft_card(own)) if own else None
     source = f"{source['name']} {source['model']}".strip() if source else f"{fmt(value)} ⭐"
-    await feed_add(uid, "⬆️", f"{source} → {name} ({chance * 100:.1f}%): "
+    if not test:
+        await feed_add(uid, "⬆️", f"{source} → {name} ({chance * 100:.1f}%): "
                    + ("получил" if roll < chance else "не вышло"), roll < chance, 4)
     out["up"] = {"win": roll < chance, "roll": roll, "chance": chance, "name": name}
     out["fair"] = {"kind": "upgrade", "seed": seed, "hash": sha(seed), "client": client, "chance": chance}
@@ -5013,7 +5091,7 @@ async def rocket_next():
     if r and not (r["ended"] and time.time() - r["ended"] >= ROCKET_PAUSE):
         return r
     await pool.execute("INSERT INTO rocket_round(seed,t0,rtp) VALUES($1,$2,$3)",
-                       secrets.token_hex(32), time.time() + ROCKET_WAIT, RTP)
+                       secrets.token_hex(32), time.time() + ROCKET_WAIT, rtp_frac("rocket"))
     r = await rocket_current()
     # пустые старые раунды не копим
     await pool.execute("DELETE FROM rocket_round WHERE id < $1 AND NOT EXISTS "
@@ -5248,7 +5326,10 @@ async def webapp_extra(request: web.Request):
             out["shop"] = [gift_card(g, v["cents"]) for g, v in sorted(GIFTS.items(), key=lambda i: i[1]["cents"])]
             out["targets"] = [await nft_card(r, cached=True) for r in
                               await pool.fetch("SELECT * FROM nft_models ORDER BY gift,model LIMIT 500")]
-            out["targets"] += [{**gift_card(g, v["cents"]), "id": f"g{g}", "k": RTP} for g, v in GIFTS.items()]
+            up_k = (rtp_frac("upgrade") if rtp_pct("upgrade") else 1) * UP_BOOST / 100
+            for t in out["targets"]:
+                t["k"] = up_k
+            out["targets"] += [{**gift_card(g, v["cents"]), "id": f"g{g}", "k": rtp_frac("upgrade") * UP_BOOST / 100} for g, v in GIFTS.items()]
             out["targets"].sort(key=lambda t: t["cents"])
         elif act == "start" and not g:
             cnt = body.get("count")
@@ -5257,7 +5338,7 @@ async def webapp_extra(request: web.Request):
             if not await try_take(uid, bet):
                 return web.json_response({"error": "Не хватает баланса"})
             await pool.execute("INSERT INTO mines(uid,bet,cnt,seed,client,rtp) VALUES($1,$2,$3,$4,$5,$6)",
-                               uid, bet, cnt, await fair_take(uid), client, RTP)
+                               uid, bet, cnt, await fair_take(uid), client, rtp_frac("mines"))
             g = await pool.fetchrow("SELECT * FROM mines WHERE uid=$1", uid)
         elif act == "open" and g:
             cell = body.get("cell")
@@ -5295,7 +5376,8 @@ SLOT_ROWS = [("7️⃣7️⃣7️⃣", 18), ("🍋🍋🍋", 9), ("🍇🍇🍇"
 
 def slot_x(x):
     """Выплата слотов с учётом RTP из админки (стандартная таблица даёт 57/64)."""
-    return min(math.floor(x * RTP_PCT / (5700 / 64) * 100) / 100, MAX_MULT) if RTP_PCT else x
+    p = rtp_pct("slots")
+    return min(math.floor(x * p / (5700 / 64) * 100) / 100, MAX_MULT) if p else x
 
 
 def slot_pay(v: int):
