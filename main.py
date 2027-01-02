@@ -1723,6 +1723,7 @@ async def wd_input(m: Message):
 AUTO_WD = STARS_ON and os.environ.get("AUTO_WD", "1") == "1"
 AUTO_WD_MAX = int(os.environ.get("AUTO_WD_MAX", "1000"))   # больше этого (в ⭐) — только вручную
 AUTO_WD_DAY = int(os.environ.get("AUTO_WD_DAY", "2000"))   # ⭐ на игрока за сутки без подтверждения
+NFT_WD_FEE = int(os.environ.get("NFT_WD_FEE", "30")) * 100   # плата за вывод NFT
 AUTO_LOCK = asyncio.Lock()    # выдаём по одной заявке, чтобы не отдать один NFT дважды
 AUTO_TASKS = set()
 
@@ -1994,6 +1995,12 @@ def why_not_found(gift: str, uniques: list) -> str:
     return f"бот не видит {gift} на подключённом аккаунте. Видит: {', '.join(names[:30])}"
 
 
+async def refund_wd_fee(conn, r):
+    if r["fee"]:
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE id=$2", r["fee"], r["uid"])
+        await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'give',$2)", r["uid"], r["fee"])
+
+
 async def auto_deliver(table, r, send, card, kb, uid):
     """pending -> sending -> paid. При отказе до отправки назад в pending, при неясном исходе check."""
     if not AUTO_WD:
@@ -2016,6 +2023,7 @@ async def auto_deliver(table, r, send, card, kb, uid):
     if table == "item_wd" and status == "pending" and "BUSINESS_PEER_USAGE_MISSING" in why:
         async with pool.acquire() as conn, conn.transaction():      # ничего не ушло: возвращаем предмет
             if await conn.fetchval("DELETE FROM item_wd WHERE id=$1 AND status='pending' RETURNING id", r["id"]):
+                await refund_wd_fee(conn, r)
                 await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)",
                                    r["uid"], r["gift"], r["model"], r["price"])
         url = await nft_dep_url()
@@ -4697,12 +4705,20 @@ async def do_item_wd(uid, body, out):
     if own and (own["gift"], own["model"]) in NFT_NOWD:
         return "Этот NFT нельзя вывести, только продать"
     async with pool.acquire() as conn, conn.transaction():
-        own = await conn.fetchrow("DELETE FROM inv WHERE id=$1 AND uid=$2 RETURNING *", item, uid)
+        own = await conn.fetchrow("SELECT * FROM inv WHERE id=$1 AND uid=$2 FOR UPDATE", item, uid)
         if not own:
             return "Предмет не найден"
+        fee = 0 if own["gift"] == "__gift" else NFT_WD_FEE      # обычные подарки выводятся бесплатно
+        if fee:
+            if not await conn.fetchval(
+                    "UPDATE users SET balance = balance - $1 WHERE id=$2 AND balance >= $1 RETURNING 1",
+                    fee, uid):
+                return f"Для вывода NFT нужно {fee // 100} ⭐ на балансе"
+            await conn.execute("INSERT INTO tx(user_id, kind, amount) VALUES($1,'take',$2)", uid, -fee)
+        await conn.execute("DELETE FROM inv WHERE id=$1", item)
         r = await conn.fetchrow(
-            "INSERT INTO item_wd(uid,gift,model,price) VALUES($1,$2,$3,$4) RETURNING *",
-            uid, own["gift"], own["model"], own["price"])
+            "INSERT INTO item_wd(uid,gift,model,price,fee) VALUES($1,$2,$3,$4,$5) RETURNING *",
+            uid, own["gift"], own["model"], own["price"], fee)
     auto_start(auto_deliver("item_wd", r, send_item, wdi_card(r), wdi_kb(r["id"]), uid))
     out["note"] = f"Заявка #{r['id']} на вывод отправлена"
 
@@ -4726,6 +4742,7 @@ async def wdi_decide(c: CallbackQuery):
         r = await conn.fetchrow(
             "UPDATE item_wd SET status=$1 WHERE id=$2 AND status IN ('pending','check') RETURNING *", status, int(wid))
         if r and status == "rejected":
+            await refund_wd_fee(conn, r)
             await conn.execute("INSERT INTO inv(uid,gift,model,price) VALUES($1,$2,$3,$4)",
                                r["uid"], r["gift"], r["model"], r["price"])
     if not r:
@@ -5577,6 +5594,7 @@ async def on_startup(app: web.Application):
         "CREATE TABLE IF NOT EXISTS item_wd(id SERIAL PRIMARY KEY, uid BIGINT NOT NULL, gift TEXT NOT NULL, "
         "model TEXT NOT NULL, price BIGINT, status TEXT NOT NULL DEFAULT 'pending', "
         "created TIMESTAMPTZ NOT NULL DEFAULT now())")
+    await pool.execute("ALTER TABLE item_wd ADD COLUMN IF NOT EXISTS fee BIGINT NOT NULL DEFAULT 0")
     # перезапуск во время отправки: исход неизвестен, повторять нельзя
     for table in ("withdrawals", "item_wd"):
         await pool.execute(f"UPDATE {table} SET status='check' WHERE status='sending'")
