@@ -2348,10 +2348,16 @@ async def adm_nav(c: CallbackQuery):
 NFT_PRICES = {}                  # (подарок, модель) -> цена в центах ⭐, задана админом
 
 
+NFT_NOWD = set()                 # (подарок, модель), которые нельзя вывести, только продать
+
+
 async def load_nft_prices():
     rows = await pool.fetch("SELECT gift,model,price FROM nft_models WHERE price IS NOT NULL")
     NFT_PRICES.clear()
     NFT_PRICES.update({(r["gift"], r["model"]): r["price"] for r in rows})
+    rows = await pool.fetch("SELECT gift,model FROM nft_nowd")
+    NFT_NOWD.clear()
+    NFT_NOWD.update((r["gift"], r["model"]) for r in rows)
 
 
 async def nft_prices_kb():
@@ -3776,7 +3782,7 @@ async def nft_add(m: Message, command: CommandObject):
             found = await market_models(gift)
             text = f"Модели {gift}:\n" + "\n".join(found)
             return await m.answer(text[:4000], parse_mode=None)
-        out = []
+        out, added = [], []
         for model in models[:20]:
             async with http.get(nft_url(gift, model, "png"), timeout=aiohttp.ClientTimeout(total=20)) as r:
                 if r.status != 200 or not r.content_type.startswith("image/"):
@@ -3785,10 +3791,58 @@ async def nft_add(m: Message, command: CommandObject):
             await pool.execute("INSERT INTO nft_models(gift,model) VALUES($1,$2) ON CONFLICT DO NOTHING",
                                gift, model)
             out.append(f"✅ {gift} | {model}")
+            added.append(model)
         await m.answer("\n".join(out), parse_mode=None)
+        for model in added:
+            r = await pool.fetchrow("SELECT * FROM nft_models WHERE gift=$1 AND model=$2", gift, model)
+            await ask_nft_mode(m, r)
     except Exception as e:
         logging.warning("nftadd: %r", e)
         await m.answer(f"❌ {e or type(e).__name__}", parse_mode=None)
+
+
+def nft_mode_text(gift: str, model: str) -> str:
+    return "🚫 только продажа" if (gift, model) in NFT_NOWD else "📤 можно вывести"
+
+
+async def ask_nft_mode(m: Message, r):
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        ib("📤 Можно вывести", f"nftw:{r['id']}:1"), ib("🚫 Только продать", f"nftw:{r['id']}:0")]])
+    await m.answer(f"{r['gift']} | {r['model']}\nСейчас: {nft_mode_text(r['gift'], r['model'])}\nВыберите вариант:",
+                   reply_markup=kb, parse_mode=None)
+
+
+@dp.callback_query(F.data.startswith("nftw:"))
+async def nft_mode_set(c: CallbackQuery):
+    if not is_admin(c.from_user.id):
+        return await c.answer()
+    _, item_id, can = c.data.split(":")
+    r = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(item_id))
+    if not r:
+        return await c.answer("Модель не найдена", show_alert=True)
+    # отдельная таблица: запрет остаётся у выигранных предметов даже после /nftdel
+    if can == "1":
+        await pool.execute("DELETE FROM nft_nowd WHERE gift=$1 AND model=$2", r["gift"], r["model"])
+    else:
+        await pool.execute("INSERT INTO nft_nowd(gift,model) VALUES($1,$2) ON CONFLICT DO NOTHING",
+                           r["gift"], r["model"])
+    await load_nft_prices()
+    await c.answer("Сохранено")
+    await c.message.edit_text(f"{r['gift']} | {r['model']}: {nft_mode_text(r['gift'], r['model'])}\n"
+                              f"Изменить: /nftmode {r['id']}", parse_mode=None)
+
+
+@dp.message(Command("nftmode"), F.chat.type == "private")
+async def nft_mode(m: Message, command: CommandObject):
+    if not is_admin(m.from_user.id):
+        return
+    num = (command.args or "").strip()
+    r = None
+    if num.isdigit() and len(num) < 10:
+        r = await pool.fetchrow("SELECT * FROM nft_models WHERE id=$1", int(num))
+    if not r:
+        return await m.answer("Формат: /nftmode ID. ID смотрите в /nftlist", parse_mode=None)
+    await ask_nft_mode(m, r)
 
 
 @dp.message(Command("nftdel"), F.chat.type == "private")
@@ -3808,7 +3862,8 @@ async def nft_list(m: Message):
     if not is_admin(m.from_user.id):
         return
     rows = await pool.fetch("SELECT id,gift,model FROM nft_models ORDER BY gift,model LIMIT 60")
-    await m.answer("\n".join(f"{r['gift']} | {r['model']}: /nftdel {r['id']}" for r in rows) or "Пусто",
+    await m.answer(("\n".join(f"{r['gift']} | {r['model']} ({nft_mode_text(r['gift'], r['model'])}): "
+                             f"/nftmode {r['id']} · /nftdel {r['id']}" for r in rows) or "Пусто")[:4000],
                    parse_mode=None)
 
 
@@ -4151,6 +4206,9 @@ async def do_item_wd(uid, body, out):
     if type(item) is not int or not 0 < item < 2 ** 31:
         return "Неверный запрос"
     # предмет уходит из инвентаря и заявка создаётся в одной транзакции
+    own = await pool.fetchrow("SELECT gift,model FROM inv WHERE id=$1 AND uid=$2", item, uid)
+    if own and (own["gift"], own["model"]) in NFT_NOWD:
+        return "Этот NFT нельзя вывести, только продать"
     async with pool.acquire() as conn, conn.transaction():
         own = await conn.fetchrow("DELETE FROM inv WHERE id=$1 AND uid=$2 RETURNING *", item, uid)
         if not own:
@@ -4201,6 +4259,7 @@ async def nft_card(r) -> dict:
     if not price:
         price = (await nft_prices(r["gift"])).get(nft_key(r["model"]), 0)
     return {"id": r["id"], "name": r["gift"], "model": r["model"], "cents": price,
+            "nowd": (r["gift"], r["model"]) in NFT_NOWD,
             "price": fmt(price) if price else None,
             "sell": fmt(int(price * NFT_SELL_RATE)) if int(price * NFT_SELL_RATE) > 0 else None, "img": nft_url(r["gift"], r["model"], "png")}
 
@@ -4942,6 +5001,7 @@ async def on_startup(app: web.Application):
     await pool.execute(SCHEMA)
     await pool.execute(NFT_SQL)
     await pool.execute("ALTER TABLE nft_models ADD COLUMN IF NOT EXISTS price BIGINT")
+    await pool.execute("CREATE TABLE IF NOT EXISTS nft_nowd(gift TEXT, model TEXT, PRIMARY KEY(gift, model))")
     await load_nft_prices()
     await pool.execute(FAIR_SQL)
     await pool.execute("ALTER TABLE inv ADD COLUMN IF NOT EXISTS price BIGINT")

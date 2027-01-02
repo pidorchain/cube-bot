@@ -364,6 +364,7 @@ async function loadNft(act,more){
           s.onclick=()=>{ if(s.dataset.ok) return loadNft('nft_sell',{item:n.id}); s.dataset.ok=1; s.textContent='Точно продать?' };
           c.append(s);
         }
+        if(n.nowd){ const t=document.createElement('small'); t.textContent=' Только продажа'; c.append(t); return c; }
         const b=document.createElement('button'); b.textContent='Вывести';
         b.onclick=()=>{ if(b.dataset.ok) return loadNft('item_wd',{item:n.id}); b.dataset.ok=1; b.textContent='Точно вывести?' };
         c.append(b); return c;
